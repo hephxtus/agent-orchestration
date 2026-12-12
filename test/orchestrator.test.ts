@@ -609,3 +609,25 @@ describe("approving a restart from Discord", () => {
     expect(restarts).toEqual([]);
   });
 });
+
+describe("Hermes hears about every finished task", () => {
+  it("is told about Failed and Expired, not just Done", async () => {
+    const { isNoticeStatus } = await import("../src/notice.ts");
+    for (const s of ["Done", "Needs input", "Blocked", "Failed", "Expired"] as const) expect(isNoticeStatus(s)).toBe(true);
+    expect(isNoticeStatus("Queued")).toBe(false);
+    expect(isNoticeStatus("In progress")).toBe(false);
+  });
+
+  it("is told when a task expires", async () => {
+    const hub = new FakeHub([agent({ id: "dot", name: "ChatGPT Dot" })]);
+    const notices: string[] = [];
+    const o = new Orchestrator({
+      hub, store: new MemoryStateStore(), notifier: { send: async () => {} },
+      config: config(), wake: { env: {}, fetch }, jev: null, refiner: null,
+      notice: { send: async (t, status) => void notices.push(`${t.name}:${status}`) },
+    });
+    hub.tasks.set("t1", task({ name: "late", status: "Claimed", agentIds: ["dot"], deadline: "2000-01-01" }));
+    await o.tick();
+    expect(notices).toContain("late:Expired");
+  });
+});

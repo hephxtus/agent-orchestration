@@ -2,14 +2,15 @@ import type { Task, TaskStatus } from "./types.ts";
 import type { AgentWakeConfig } from "./config.ts";
 
 /**
- * One-way notice to Hermes when a task reaches Done or Needs input. Same A2A SendMessage call
+ * One-way notice to Hermes whenever a task finishes or stops (Done, Needs input, Blocked, Failed, Expired). Same A2A SendMessage call
  * as refine.ts, but marked as a notice that needs no reply: the reply is ignored, and nothing
  * here waits on it. Hermes acts on it per the "Task notices" rule in hermes/SOUL.md.
  */
 
-export type NoticeStatus = Extract<TaskStatus, "Done" | "Needs input">;
+export type NoticeStatus = Extract<TaskStatus, "Done" | "Needs input" | "Blocked" | "Failed" | "Expired">;
 
-export const isNoticeStatus = (s: TaskStatus): s is NoticeStatus => s === "Done" || s === "Needs input";
+const NOTICE_STATUSES: readonly TaskStatus[] = ["Done", "Needs input", "Blocked", "Failed", "Expired"];
+export const isNoticeStatus = (s: TaskStatus): s is NoticeStatus => NOTICE_STATUSES.includes(s);
 
 export interface Noticer {
   send(task: Task, status: NoticeStatus, outcome: string): Promise<void>;

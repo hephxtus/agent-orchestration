@@ -440,6 +440,7 @@ export class Orchestrator {
     await this.d.hub.writeResult(task.id, text, ok ? "Done" : "Failed");
     await this.d.hub.updateTask(task.id, { status: ok ? "Done" : "Failed" });
     this.d.store.save();
+    await this.noticeHermes({ ...task, result: text }, ok ? "Done" : "Failed", ok ? "Done" : "Failed");
     await this.tell(task, `${text} ${task.url}`, ok ? "Done" : "Needs input");
   }
 
@@ -501,6 +502,7 @@ export class Orchestrator {
       await hub.writeResult(task.id, "Denied by Joe via Discord", "Blocked");
       await hub.updateTask(task.id, { status: "Failed", needsApproval: false });
       s.handled[task.id] = { action: "denied", at };
+      await this.noticeHermes({ ...task, result: "Denied by Joe via Discord" }, "Failed", "Blocked");
       await hub.log({ title: `Denied by Joe via Discord: ${label(task)}`, kind: "Finding", details: `Discord message ${ref.messageId}.`, taskId: task.id });
       store.save();
       return { ok: true, code: 200, why: "denied", task: label(task) };
@@ -545,6 +547,7 @@ export class Orchestrator {
     await hub.updateTask(task.id, { status: "Needs input" });
     store.state.handled[task.id] = { action: "escalate", at: this.now().toISOString() };
     await notifier.send(`Stopped on ${label(task)}: ${why}. Over to you: ${task.url}`);
+    await this.noticeHermes({ ...task, result: task.result || `Stopped: ${why}` }, "Needs input", task.outcome ?? "");
   }
 
   /** A child's final state settles its parent, so Joe sees one answer per request. */
