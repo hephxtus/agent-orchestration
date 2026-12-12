@@ -82,10 +82,12 @@ describe("broker", () => {
 
 describe("classifier", () => {
   const task = { name: "n", criteria: "c" };
-  const reply = (content: unknown): ClassifierFetch => async () => ({
+  const reply = (route: unknown): ClassifierFetch => async () => ({
     ok: true,
-    json: async () => ({ choices: [{ message: { content } }] }),
+    json: async () => ({ answers: { route } }),
   });
+  const choice = (c: string) => reply({ type: "choice", choice: c, probabilities: { [c]: 1 }, confidence: 1 });
+  const full = { enabled: "true", apiKey: "k", url: "https://classifier.test/decide", model: "test-model" };
 
   it("is off by default and makes no network call", async () => {
     const f = vi.fn();
@@ -97,19 +99,49 @@ describe("classifier", () => {
     g.mockRestore();
   });
   it("fails closed on error, bad status, bad output, missing key", async () => {
-    const on = { enabled: "true", apiKey: "k" };
     const boom: ClassifierFetch = async () => {
       throw new Error("boom");
     };
     const notOk: ClassifierFetch = async () => ({ ok: false, json: async () => ({}) });
-    expect(await classify(task, { ...on, fetchImpl: boom })).toBe("deny");
-    expect(await classify(task, { ...on, fetchImpl: notOk })).toBe("deny");
-    expect(await classify(task, { ...on, fetchImpl: reply("not json") })).toBe("deny");
-    expect(await classify(task, { ...on, fetchImpl: reply('{"decision":"grant"}') })).toBe("deny");
-    expect(await classify(task, { enabled: "true", fetchImpl: reply("{}") })).toBe("deny");
+    expect(await classify(task, { ...full, fetchImpl: boom })).toBe("deny");
+    expect(await classify(task, { ...full, fetchImpl: notOk })).toBe("deny");
+    expect(await classify(task, { ...full, fetchImpl: reply(undefined) })).toBe("deny");
+    const noKey = vi.fn();
+    expect(await classify(task, { ...full, apiKey: undefined, fetchImpl: noKey as never })).toBe("deny");
+    expect(noKey).not.toHaveBeenCalled();
+  });
+  it("denies and makes no call when model is missing", async () => {
+    const f = vi.fn();
+    expect(await classify(task, { ...full, model: undefined, fetchImpl: f as never })).toBe("deny");
+    expect(f).not.toHaveBeenCalled();
+  });
+  it("denies and makes no call when url is missing", async () => {
+    const f = vi.fn();
+    expect(await classify(task, { ...full, url: undefined, fetchImpl: f as never })).toBe("deny");
+    expect(f).not.toHaveBeenCalled();
+  });
+  it("sends the configured url and model with Decisions request shape", async () => {
+    const f = vi.fn(async () => ({ ok: true, json: async () => ({ answers: { route: { type: "choice", choice: "allow" } } }) }));
+    expect(await classify(task, { ...full, fetchImpl: f as never })).toBe("allow");
+    const [url, init] = f.mock.calls[0] as unknown as [string, { headers: Record<string, string>; body: string }];
+    const body = JSON.parse(init.body);
+    expect(url).toBe(full.url);
+    expect(body.model).toBe(full.model);
+    expect(body.state).toEqual(task);
+    expect(Object.keys(body.questions.route.criteria).sort()).toEqual(["allow", "deny", "queue"]);
+    expect(body.provider).toEqual({ zdr: true, data_collection: "deny" });
+    expect(init.headers["Authorization"]).toBe("Bearer k");
+  });
+  it("denies grant-like, refusal or wrong-type replies", async () => {
+    expect(await classify(task, { ...full, fetchImpl: async () => ({ ok: true, json: async () => ({ decision: "grant" }) }) })).toBe("deny");
+    expect(await classify(task, { ...full, fetchImpl: choice("grant") })).toBe("deny");
+    expect(await classify(task, { ...full, fetchImpl: reply({ type: "refusal" }) })).toBe("deny");
+    expect(await classify(task, { ...full, fetchImpl: reply({ type: "score", score: 1 }) })).toBe("deny");
+    expect(await classify(task, { ...full, fetchImpl: reply({ type: "choice" }) })).toBe("deny");
   });
   it("parses valid advice", async () => {
-    expect(await classify(task, { enabled: "true", apiKey: "k", fetchImpl: reply('{"decision":"queue"}') })).toBe("queue");
+    expect(await classify(task, { ...full, fetchImpl: choice("queue") })).toBe("queue");
+    expect(await classify(task, { ...full, fetchImpl: choice("deny") })).toBe("deny");
   });
   it("can only tighten", () => {
     expect(tighten({ decision: "allow", reason_code: "ok" }, "deny").decision).toBe("deny");

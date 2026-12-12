@@ -86,6 +86,12 @@ describe("broker source", () => {
       expect(t, f).not.toMatch(/child_process|createConnection/);
     }
   });
+  it("hard-codes no model name or classifier endpoint in src or compose", () => {
+    // Built from parts so this test file does not match its own pattern.
+    const bad = new RegExp(["ki" + "mi", "moon" + "shot", "openrouter" + "\\.ai", "type" + "safe"].join("|"), "i");
+    for (const f of readdirSync(dir)) expect(readFileSync(join(dir, f), "utf8"), f).not.toMatch(bad);
+    expect(brokerCompose).not.toMatch(bad);
+  });
   it("has no hardcoded secrets", () => {
     for (const f of readdirSync(dir)) {
       expect(readFileSync(join(dir, f), "utf8"), f).not.toMatch(/sk-[A-Za-z0-9]{10,}/);

@@ -16,8 +16,9 @@ const server = createBrokerServer({
   broker,
   classifier: {
     enabled: env["CLASSIFIER_ENABLED"],
-    apiKey: env["KIMI_API_KEY"],
-    model: env["KIMI_MODEL"],
+    apiKey: env["CLASSIFIER_API_KEY"],
+    url: env["CLASSIFIER_URL"],
+    model: env["CLASSIFIER_MODEL"],
     fetchImpl: fetch as never,
   },
 });
