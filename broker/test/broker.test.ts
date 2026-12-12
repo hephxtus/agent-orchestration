@@ -90,11 +90,24 @@ describe("classifier", () => {
   const choice = (c: string) => reply({ type: "choice", choice: c, probabilities: { [c]: 1 }, confidence: 1 });
   const full = { enabled: "true", apiKey: "k", url: "https://classifier.test/decide", model: "test-model" };
 
-  it("is off by default and makes no network call", async () => {
+  it("runs by default: unset CLASSIFIER_ENABLED calls the endpoint when the key is set", async () => {
+    const f = vi.fn(async () => ({ ok: true, json: async () => ({ answers: { route: { type: "choice", choice: "queue" } } }) }));
+    const cfg = classifierConfigFromEnv({ OPENROUTER_API_KEY: "k" });
+    expect(cfg.enabled).toBe("true");
+    expect(await classify(task, { ...cfg, fetchImpl: f as never })).toBe("queue");
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+  it("runs by default with no flag at all (server deps with no classifier config)", async () => {
+    const f = vi.fn(async () => ({ ok: true, json: async () => ({ answers: { route: { type: "choice", choice: "allow" } } }) }));
+    expect(await classify(task, { apiKey: "k", fetchImpl: f as never })).toBe("allow");
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+  it("is skipped only when CLASSIFIER_ENABLED is explicitly false, with no network call", async () => {
     const f = vi.fn();
     const g = vi.spyOn(globalThis, "fetch");
-    expect(await classify(task, { fetchImpl: f as never, apiKey: "k" })).toBe("skipped");
-    expect(await classify(task, { enabled: "TRUE", fetchImpl: f as never, apiKey: "k" })).toBe("skipped");
+    expect(await classify(task, { enabled: "false", fetchImpl: f as never, apiKey: "k" })).toBe("skipped");
+    expect(await classify(task, { enabled: " FALSE ", fetchImpl: f as never, apiKey: "k" })).toBe("skipped");
+    expect(classifierConfigFromEnv({ CLASSIFIER_ENABLED: "false", OPENROUTER_API_KEY: "k" }).enabled).toBe("false");
     expect(f).not.toHaveBeenCalled();
     expect(g).not.toHaveBeenCalled();
     g.mockRestore();
@@ -124,11 +137,15 @@ describe("classifier", () => {
     expect(g).not.toHaveBeenCalled();
     g.mockRestore();
   });
-  it("stays off with OPENROUTER_API_KEY set but CLASSIFIER_ENABLED unset", async () => {
+  it("denies by default when OPENROUTER_API_KEY is missing, with no network call", async () => {
     const f = vi.fn();
-    const cfg = classifierConfigFromEnv({ OPENROUTER_API_KEY: "k" });
-    expect(await classify(task, { ...cfg, fetchImpl: f as never })).toBe("skipped");
+    const g = vi.spyOn(globalThis, "fetch");
+    const cfg = classifierConfigFromEnv({});
+    expect(cfg.enabled).toBe("true");
+    expect(await classify(task, { ...cfg, fetchImpl: f as never })).toBe("deny");
     expect(f).not.toHaveBeenCalled();
+    expect(g).not.toHaveBeenCalled();
+    g.mockRestore();
   });
   it("uses the code defaults for url and model when env leaves them unset or empty", async () => {
     const f = vi.fn(async () => ({ ok: true, json: async () => ({ answers: { route: { type: "choice", choice: "allow" } } }) }));

@@ -8,7 +8,7 @@ export const CLASSIFIER_DEFAULT_MODEL = "typesafe/jev-1.14";
 // is never defaulted. A missing key makes the classifier deny with no network call.
 export function classifierConfigFromEnv(env: Record<string, string | undefined>) {
   return {
-    enabled: env["CLASSIFIER_ENABLED"], // off unless "true"
+    enabled: env["CLASSIFIER_ENABLED"] ?? "true", // on by default; only an explicit "false" turns it off
     apiKey: env["OPENROUTER_API_KEY"],
     url: env["CLASSIFIER_URL"],
     model: env["CLASSIFIER_MODEL"],

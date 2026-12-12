@@ -13,7 +13,7 @@ Flow: caller -> `broker` (policy router) -> `docker-proxy` (tecnativa/docker-soc
 
 `BROKER_TOKEN` (required, broker won't start without it), `BROKER_HOST` (default 127.0.0.1),
 `BROKER_PORT` (default 8670), `DOCKER_PROXY_URL` (required), `BROKER_APPROVAL_SECRET`,
-`RESTART_ENABLED` (default off), `CLASSIFIER_ENABLED` (default off), `OPENROUTER_API_KEY` (secret, env only; the same key Jev uses), optional `CLASSIFIER_URL` / `CLASSIFIER_MODEL` overrides (defaults in code).
+`RESTART_ENABLED` (default off), `CLASSIFIER_ENABLED` (default on; only an explicit `false` turns it off), `OPENROUTER_API_KEY` (secret, env only; the same key Jev uses), optional `CLASSIFIER_URL` / `CLASSIFIER_MODEL` overrides (defaults in code).
 
 ## Threat model
 
@@ -22,10 +22,10 @@ Flow: caller -> `broker` (policy router) -> `docker-proxy` (tecnativa/docker-soc
 - Restart needs `RESTART_ENABLED=true`, a secret, and an unexpired HMAC token for that exact service.
 - Only the proxy mounts docker.sock; the proxy allows only GET on containers by default. The broker
   code never reads the socket. Responses carry name, state, running, health and restart count only.
-- The optional classifier is off by default and advice-only: it can only tighten decisions. It uses the
+- The classifier is on by default and advice-only: it runs unless `CLASSIFIER_ENABLED=false`, and it can only tighten decisions. The router enforces policy whatever it says. It uses the
   Decisions API, like the orchestrator's own decision calls. The URL and model are not secrets and default in code
   (`broker/src/classifier-config.ts`: Jev's OpenRouter Decisions URL and `typesafe/jev-1.14`); env vars only override them.
-  The key is `OPENROUTER_API_KEY`, read from the environment only and never defaulted: if it is missing the classifier denies without any network call.
+  The key is `OPENROUTER_API_KEY`, read from the environment only and never defaulted: if it is missing the classifier denies without any network call. So with the default on and no key, `check-task` denies every task until the key is set.
   When enabled, task name/criteria are sent to that endpoint. Kimi stays a worker only, never the classifier.
 - The broker network is `internal` and publishes no ports. Hermes is not on it.
 - Limit: the proxy's `CONTAINERS=1` lets GET inspect any container; the broker's allowlist and sanitizing are what restrict that.
@@ -36,5 +36,5 @@ Flow: caller -> `broker` (policy router) -> `docker-proxy` (tecnativa/docker-soc
 2. Add `BROKER_TOKEN` (and `BROKER_APPROVAL_SECRET` if restart is wanted) to `.env` yourself.
 3. Review `docker-compose.broker.yml` and confirm the proxy image tag. Restart also needs `POST=1` and `ALLOW_RESTARTS=1` on the proxy, plus `RESTART_ENABLED=true`.
 4. Decide which caller joins `broker-internal`, and keep Hermes off it.
-5. Leave the classifier off unless you accept sending task name/criteria to the endpoint you configure.
+5. The classifier is on by default. Set `OPENROUTER_API_KEY` (or `CLASSIFIER_ENABLED=false` to turn it off) before deploying; without a key every task is denied. Task name/criteria go to the endpoint you configure while it is on.
 6. Compose reads `.env` from the compose file's folder; pass `--env-file .env` from the repo root.

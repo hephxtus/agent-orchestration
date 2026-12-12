@@ -1,15 +1,16 @@
 import type { Decision, PolicyResult } from "./policy.ts";
 import { CLASSIFIER_DEFAULT_MODEL, CLASSIFIER_DEFAULT_URL } from "./classifier-config.ts";
 
-// OPTIONAL, advice-only. Off unless CLASSIFIER_ENABLED === "true". It can only tighten a
-// decision (deny/queue), never grant. Any error, timeout or bad output fails closed.
+// ON by default, advice-only. It runs unless CLASSIFIER_ENABLED is explicitly "false". It can only
+// tighten a decision (deny/queue), never grant, and the router enforces policy whatever it says.
+// Any error, timeout, bad output or missing OPENROUTER_API_KEY fails closed (deny, no network call).
 export type ClassifierFetch = (
   url: string,
   init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal },
 ) => Promise<{ ok: boolean; json(): Promise<unknown> }>;
 
 export interface ClassifierConfig {
-  enabled?: string | undefined; // raw env value
+  enabled?: string | undefined; // raw env value; undefined counts as on, only "false" turns it off
   apiKey?: string | undefined;
   model?: string | undefined;
   url?: string | undefined;
@@ -34,7 +35,7 @@ export async function classify(
   task: { name: string; criteria: string },
   cfg: ClassifierConfig,
 ): Promise<Decision | "skipped"> {
-  if (cfg.enabled !== "true") return "skipped"; // no network call
+  if (cfg.enabled?.trim().toLowerCase() === "false") return "skipped"; // explicit off: no network call
   // The key is a secret and is never defaulted: missing key denies, no network call.
   if (!cfg.apiKey || !cfg.fetchImpl) return "deny";
   const url = cfg.url || CLASSIFIER_DEFAULT_URL;

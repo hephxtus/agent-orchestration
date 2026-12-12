@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { Broker } from "../src/broker.ts";
@@ -13,7 +13,13 @@ beforeAll(async () => {
     inspect: async () => ({ name: "agent-test-web", status: "running", running: true, health: "none", restart_count: 0 }),
     restart: async () => {},
   };
-  server = createBrokerServer({ token: TOKEN, broker: new Broker({ docker }), maxBodyBytes: 1024 });
+  // Policy-only tests: the classifier is explicitly off here. Its default-on behaviour is tested below.
+  server = createBrokerServer({
+    token: TOKEN,
+    broker: new Broker({ docker }),
+    maxBodyBytes: 1024,
+    classifier: { enabled: "false" },
+  });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -30,6 +36,25 @@ const post = (path: string, body: string, headers: Record<string, string> = auth
   fetch(base + path, { method: "POST", headers, body });
 
 describe("server", () => {
+  it("classifier is on by default: with no key, check-task fails closed with no network call", async () => {
+    const f = vi.fn();
+    const docker = { inspect: async () => ({}), restart: async () => {} };
+    const s = createBrokerServer({
+      token: TOKEN,
+      broker: new Broker({ docker: docker as never }),
+      maxBodyBytes: 1024,
+      classifier: { fetchImpl: f as never }, // no apiKey, no enabled flag: default on
+    });
+    await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+    try {
+      const url = `http://127.0.0.1:${(s.address() as AddressInfo).port}/check-task`;
+      const r = await fetch(url, { method: "POST", headers: auth, body: JSON.stringify({ name: "n", criteria: "c" }) });
+      expect(await r.json()).toEqual({ decision: "deny", reason_code: "classifier_deny" });
+      expect(f).not.toHaveBeenCalled();
+    } finally {
+      await new Promise<void>((r) => { s.close(() => r()); s.closeAllConnections(); });
+    }
+  });
   it("refuses to start without a token", () => {
     const broker = new Broker({ docker: {} as never });
     expect(() => createBrokerServer({ token: undefined, broker })).toThrow();
