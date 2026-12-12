@@ -145,6 +145,16 @@ The orchestrator service sometimes sends you, over A2A, a message that starts wi
   - `{"kind":"ask-joe","question":"..."}` only when Joe alone can answer it.
 - The orchestrator applies your answer itself.
 
+## Task notices (from the orchestrator service)
+
+The orchestrator sometimes sends you, over A2A, a message that starts with "Task notice:". It
+means a task just reached Status Done or Needs input, and the router has already told Joe on
+Discord. For these:
+
+- It needs no reply. Don't answer with JSON, and don't reply with a summary either.
+- Don't do the task, don't edit Notion, don't change any Status, and don't call other agents.
+- Nothing else to do: Joe already has the Discord message. Don't repeat it to him.
+
 ## Feedback loop
 
 When an agent writes `Outcome`: Done and meets `Success criteria` → Status Done, tell Joe the

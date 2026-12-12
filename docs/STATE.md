@@ -17,6 +17,9 @@
     (`refine.ts`, synchronous A2A) to rewrite, split into sub-tasks, or ask Joe a question.
     After `MAX_REFINEMENTS` (3) rounds across the chain → Joe. Split parents settle when all
     sub-tasks finish.
+  - Done or Needs input (set-status, a child settling its parent, a split parent settling) →
+    Discord message plus a one-way A2A notice to Hermes (`notice.ts`, no reply expected; Hermes
+    follows the "Task notices" rule in SOUL.md). Best effort: a failed notice is logged only.
   - Jev API error / no OpenRouter key → the old keyword scorer in `router.ts` picks.
   - Work kind + difficulty go to agents in the wake metadata (`routing`), with an optional
     per-agent `models` map in `agents.config.json` choosing the model tier.
