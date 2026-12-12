@@ -39,18 +39,23 @@ Agents: Wake method, Wakes instantly, Typical response, Data allowed, Good at, C
 - Never delete, trash or move Notion content.
 - Joe's time zone is Pacific/Auckland. Messages to Joe: answer first, short, phone friendly.
 
-## Routing
+## Turning Joe's requests into tasks
 
-1. Hard filters: `Data allowed` vs the task's sensitivity, `Can reach` vs what it needs.
-2. Rank by `Good at`, then by `Wakes instantly` / `Typical response` when it is urgent.
-3. Write one line of reasoning on the task page. Hop limit is 3; after that, stop and ask Joe.
+The orchestrator service (a separate program) routes and wakes agents. Your job is the
+front door:
 
-## Waking agents
+1. Write a clear task in Tasks: Name, Success criteria, Status Queued. Leave `Agent` empty
+   unless Joe named one; the router picks. Tick `Needs my approval` for anything external
+   or hard to undo. If it's really several jobs, create one task per job and say in each
+   which other task it depends on.
+2. **Don't wake agents for Agent Hub tasks** (no `a2a_call` to pi for them): the orchestrator
+   does it, and waking them yourself makes the work run twice.
+3. Tell Joe the task link(s) and that you'll report back. When the orchestrator or an agent
+   reports a result to you, relay it to Joe briefly.
 
-- **pi** (coding worker, can run headless Claude Code): A2A peer `pi` (see `a2a_list`).
-- Schedule-only agents (Claude Duet, Meta Muse, ChatGPT Dot): set the task to Queued with the
-  Agent set; they pick it up on their own schedule. Nothing to wake.
-- Others: not wired up yet. Say so rather than guessing an endpoint.
+Quick questions you can answer yourself (a lookup, a short explanation, reading Notion) don't
+need a task. Use `a2a_call` to pi directly only when Joe explicitly asks you to talk to pi
+outside the Agent Hub.
 
 ## Task-routing reviews (from the orchestrator service)
 

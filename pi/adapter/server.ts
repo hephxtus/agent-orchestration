@@ -217,7 +217,24 @@ async function handleRpc(body: string, res: ServerResponse): Promise<void> {
     const msg = params.message ?? {};
     const text = textFromMessage(msg);
     if (!text) return fail(-32602, "message has no text parts");
-    const rec = await runTask(text, String(msg.contextId ?? params.contextId ?? randomUUID()), randomUUID(), msg.metadata ?? params.metadata);
+    const contextId = String(msg.contextId ?? params.contextId ?? randomUUID());
+    // A context already being worked on (e.g. the same Agent Hub task woken twice) is not
+    // started again: the caller gets the running task back.
+    const running = [...tasks.values()].find((t) => t.contextId === contextId && t.state === "TASK_STATE_WORKING");
+    if (running) {
+      log("duplicate wake ignored", { id: running.id, contextId });
+      return send(res, 200, { jsonrpc: "2.0", id, result: { task: a2aTask(running) } });
+    }
+    const taskId = randomUUID();
+    const run = runTask(text, contextId, taskId, msg.metadata ?? params.metadata);
+    // Non-blocking callers (configuration.blocking=false or returnImmediately) get the working
+    // task now and poll GetTask with its id.
+    const cfgParams = params.configuration ?? {};
+    if (cfgParams.blocking === false || cfgParams.returnImmediately === true) {
+      run.catch((err) => log("task error", { id: taskId, error: String(err) }));
+      return send(res, 200, { jsonrpc: "2.0", id, result: { task: a2aTask(tasks.get(taskId)!) } });
+    }
+    const rec = await run;
     return send(res, 200, { jsonrpc: "2.0", id, result: { task: a2aTask(rec) } });
   }
   if (method === "GetTask" || method === "tasks/get") {
