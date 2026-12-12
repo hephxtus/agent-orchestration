@@ -29,11 +29,18 @@ export interface LoopContext {
   approvalNotified?: boolean;
   /** Has this task already been handled (child spawned / escalated)? */
   handled: boolean;
+  /** Was a retry / reroute / split child created from it? Then the children carry the work. */
+  spawned?: boolean;
 }
 
 const ACTIVE: readonly TaskStatus[] = ["Queued", "Claimed", "In progress"];
 
 export function decide(task: Task, ctx: LoopContext): Action {
+  // 0. A later Done supersedes an earlier Needs input / Failed: the agent (or Joe) finished it
+  //    after the status was set, e.g. Joe answered and the agent completed the task.
+  if (task.outcome === "Done" && (task.status === "Needs input" || task.status === "Failed") && !ctx.spawned) {
+    return { kind: "set-status", status: "Done", notify: true, why: `agent reported Done after ${task.status}` };
+  }
   if (COMPLETE_STATUSES.includes(task.status)) return { kind: "none", why: "complete" };
   if (ctx.handled) return { kind: "none", why: "already handled" };
 

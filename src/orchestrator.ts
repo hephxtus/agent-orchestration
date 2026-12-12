@@ -79,6 +79,7 @@ export class Orchestrator {
       woken,
       approvalNotified: Boolean(s.approvalNotified[task.id]),
       handled: Boolean(s.handled[task.id]) || spawnedChild,
+      spawned: spawnedChild || /^(retry|reroute|split)/.test(s.handled[task.id]?.action ?? ""),
     });
   }
 

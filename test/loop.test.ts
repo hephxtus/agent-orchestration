@@ -57,3 +57,16 @@ describe("out of scope", () => {
     expect(decide(task({ outcome: "Blocked", result: "out of scope: not code", hopCount: 2 }), ctx()).kind).toBe("escalate");
   });
 });
+
+describe("a later Done supersedes Needs input / Failed", () => {
+  it("moves Status to Done", () => {
+    expect(decide(task({ status: "Needs input", outcome: "Done" }), ctx({ handled: true }))).toMatchObject({ kind: "set-status", status: "Done" });
+    expect(decide(task({ status: "Failed", outcome: "Done" }), ctx({ handled: true }))).toMatchObject({ kind: "set-status", status: "Done" });
+  });
+  it("leaves tasks whose work moved to a child alone", () => {
+    expect(decide(task({ status: "Failed", outcome: "Done" }), ctx({ handled: true, spawned: true })).kind).toBe("none");
+  });
+  it("doesn't change an escalated task whose Outcome is still not Done", () => {
+    expect(decide(task({ status: "Needs input", outcome: "Blocked" }), ctx({ handled: true })).kind).toBe("none");
+  });
+});
