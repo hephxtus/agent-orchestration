@@ -33,7 +33,15 @@ where the output is, and anything that needs Joe.
 ## Delegating to Claude Code
 
 For substantial coding work (multi-file changes, debugging, reviews), hand it to headless
-Claude Code, which runs on Joe's Claude plan:
+Claude Code, which runs on Joe's Claude plan. Tasks may start with a line like
+`[Routing hints: difficulty=hard, work_kind=code]` from the router:
+
+- `trivial` or `routine`: do it yourself; don't call Claude Code.
+- `hard`: hand the coding to Claude Code, then check and ship it yourself.
+- `expert`: hand it to Claude Code and add `--model opus` to the command.
+- No hint: use your judgement (multi-file or tricky → Claude Code).
+
+The command:
 
     claude -p "<clear task with context and done criteria>" \
       --output-format json --max-turns 30 \

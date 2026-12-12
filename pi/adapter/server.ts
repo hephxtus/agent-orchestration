@@ -46,9 +46,9 @@ function log(msg: string, extra: Record<string, unknown> = {}): void {
 
 // Runs `pi --mode json` and returns the final assistant text. JSONL is split on LF only
 // (pi's docs: readline also splits on Unicode separators, which breaks records).
-function runPi(prompt: string): Promise<RunResult> {
+function runPi(prompt: string, model: string): Promise<RunResult> {
   return new Promise((resolve) => {
-    const child = spawn("pi", ["--mode", "json", "--model", MODEL, prompt], {
+    const child = spawn("pi", ["--mode", "json", "--model", model, prompt], {
       cwd: WORKDIR,
       env: process.env,
       stdio: ["ignore", "pipe", "pipe"],
@@ -104,12 +104,27 @@ function runPi(prompt: string): Promise<RunResult> {
   });
 }
 
-async function runTask(prompt: string, contextId: string, id = randomUUID()): Promise<TaskRecord> {
+type Hints = { work_kind?: unknown; difficulty?: unknown; model?: unknown };
+
+// Routing hints from the orchestrator (A2A message metadata or webhook body). The model hint is
+// used only when it is an OpenRouter model id; difficulty and work kind are passed to pi as text
+// so its instructions can decide whether to hand the work to Claude Code.
+function applyHints(prompt: string, hints: Hints | undefined): { prompt: string; model: string } {
+  const h = hints ?? {};
+  const model = typeof h.model === "string" && /^openrouter\/[\w.-]+\/[\w.:-]+$/.test(h.model) ? h.model : MODEL;
+  const bits: string[] = [];
+  if (typeof h.difficulty === "string" && /^(trivial|routine|hard|expert)$/.test(h.difficulty)) bits.push(`difficulty=${h.difficulty}`);
+  if (typeof h.work_kind === "string" && /^[\w -]{1,40}$/.test(h.work_kind)) bits.push(`work_kind=${h.work_kind}`);
+  return { prompt: bits.length ? `[Routing hints: ${bits.join(", ")}]\n\n${prompt}` : prompt, model };
+}
+
+async function runTask(rawPrompt: string, contextId: string, id = randomUUID(), hints?: Hints): Promise<TaskRecord> {
+  const { prompt, model } = applyHints(rawPrompt, hints);
   const rec: TaskRecord = { id, contextId, state: "TASK_STATE_WORKING", text: "", updatedAt: new Date().toISOString() };
   tasks.set(id, rec);
-  log("task start", { id, chars: prompt.length });
+  log("task start", { id, chars: prompt.length, model, difficulty: hints?.difficulty ?? null });
   const t0 = Date.now();
-  const r = await enqueue(() => runPi(prompt));
+  const r = await enqueue(() => runPi(prompt, model));
   rec.text = r.text;
   rec.state = !r.ok ? "TASK_STATE_FAILED"
     : /^\s*NEEDS INPUT:/i.test(r.text) ? "TASK_STATE_INPUT_REQUIRED" : "TASK_STATE_COMPLETED";
@@ -202,7 +217,7 @@ async function handleRpc(body: string, res: ServerResponse): Promise<void> {
     const msg = params.message ?? {};
     const text = textFromMessage(msg);
     if (!text) return fail(-32602, "message has no text parts");
-    const rec = await runTask(text, String(msg.contextId ?? params.contextId ?? randomUUID()));
+    const rec = await runTask(text, String(msg.contextId ?? params.contextId ?? randomUUID()), randomUUID(), msg.metadata ?? params.metadata);
     return send(res, 200, { jsonrpc: "2.0", id, result: { task: a2aTask(rec) } });
   }
   if (method === "GetTask" || method === "tasks/get") {
@@ -236,7 +251,7 @@ const server = createServer(async (req, res) => {
       try { payload = JSON.parse(body); } catch { return send(res, 400, { error: "bad json" }); }
       const task = String(payload?.task ?? payload?.prompt ?? "").trim();
       if (!task) return send(res, 400, { error: "missing task" });
-      const rec = await runTask(task, String(payload?.contextId ?? randomUUID()), String(payload?.taskId ?? randomUUID()));
+      const rec = await runTask(task, String(payload?.contextId ?? randomUUID()), String(payload?.taskId ?? randomUUID()), payload?.metadata ?? payload);
       const status = rec.state === "TASK_STATE_COMPLETED" ? "done" : rec.state === "TASK_STATE_INPUT_REQUIRED" ? "needs_input" : "failed";
       return send(res, 200, { taskId: rec.id, status, result: rec.text });
     }
