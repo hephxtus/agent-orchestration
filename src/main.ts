@@ -8,7 +8,7 @@ import { makeHermesRefiner } from "./refine.ts";
 import { makeHermesNoticer } from "./notice.ts";
 import { makeRouteServer } from "./server.ts";
 import { makeBrokerClient } from "./broker.ts";
-import { makeDiscordFetcher } from "./approve.ts";
+import { makeDiscordFetcher, makeDiscordLister } from "./approve.ts";
 
 // Usage: tsx --env-file=.env src/main.ts [--once] [--dry-run]
 const once = process.argv.includes("--once");
@@ -29,6 +29,7 @@ const orchestrator = new Orchestrator({
   discord: process.env.DISCORD_BOT_TOKEN && process.env.DISCORD_ALLOWED_USERS
     ? {
         fetchMessage: makeDiscordFetcher(process.env.DISCORD_BOT_TOKEN),
+        listMessages: makeDiscordLister(process.env.DISCORD_BOT_TOKEN),
         allowedUsers: process.env.DISCORD_ALLOWED_USERS.split(",").map((u) => u.trim()).filter(Boolean),
         channels: [process.env.DISCORD_HOME_CHANNEL].filter((c): c is string => Boolean(c)),
       }
