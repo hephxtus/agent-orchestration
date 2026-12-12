@@ -8,6 +8,9 @@ import { createHmac } from "node:crypto";
 export interface ContainerInfo {
   name?: string;
   state?: string;
+  /** The broker reports state as "status" and the restart count as "restart_count". */
+  status?: string;
+  restart_count?: number;
   running?: boolean;
   health?: string;
   restartCount?: number;
@@ -47,7 +50,8 @@ export function isHealthy(r: BrokerResult): boolean {
 export function describe(r: BrokerResult): string {
   if (!r.ok) return `broker said ${r.reason_code ?? "error"}`;
   const i = r.info ?? {};
-  return `${i.state ?? "unknown"}${i.health && i.health !== "none" ? `, ${i.health}` : ""}${i.restartCount ? `, ${i.restartCount} restarts` : ""}`;
+  const restarts = i.restartCount ?? i.restart_count;
+  return `${i.state ?? i.status ?? "unknown"}${i.health && i.health !== "none" ? `, ${i.health}` : ""}${restarts ? `, ${restarts} restarts` : ""}`;
 }
 
 export function makeBrokerClient(opts: { url: string; token: string; fetch?: typeof fetch; timeoutMs?: number }): BrokerClient {

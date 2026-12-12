@@ -33,6 +33,7 @@
   retry on the same one.
 - **Instant routing:** `POST http://orchestrator:8660/route {"taskId"}` with `Authorization: Bearer $ORCHESTRATOR_ROUTE_TOKEN` (compose network only) acts on a task at once. It runs the same step as a poll, one at a time with polls, so a task is never routed twice. Polling every 45s stays as the backup. Off until the token is in .env.
 - **Splits are one level deep:** only top-level tasks are split. On a sub-task (any task with a parent) Jev's split answer is advisory, and a pick with confidence 0.3 or more is taken as the best fit rather than going back round the refine loop.
+- **Restarts:** the orchestrator is the only caller of the Docker broker (broker/docker-compose.orchestrator.yml puts it on broker-internal; Hermes and pi can't reach it). It checks agent container health every 5 min and on failed wakes. A task named "Restart <service>" or "Restart the containers" is handled by code: held with Needs my approval, and only after Joe unticks it are containers restarted one by one (orchestrator last, reporting first). Per Joe, BROKER_TOKEN alone authorises restarts (broker/docker-compose.broker.restart.yml, RESTART_AUTH=bearer).
 - **Backstop:** a task Claimed / In progress with an agent the orchestrator never woke is
   flagged once to Joe (Agent Log Error + Discord); the orchestrator doesn't touch it.
   Checked live 2026-12-12: code task → pi, research → ChatGPT Dot, summary → Claude Duet,
