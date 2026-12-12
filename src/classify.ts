@@ -45,6 +45,13 @@ export interface ClassifyOptions extends RouteOptions {
   riskApproved?: boolean;
   /** Result of the parent task, when this is a retry/reroute/sub-task. */
   parentResult?: string;
+  /**
+   * The task already has a parent (split piece, retry or reroute). Only top-level tasks are
+   * split: on a child, Jev's "split" answer is advisory, and a low-confidence pick at or above
+   * subtaskMinConfidence is taken as the best fit instead of going round the refine loop again.
+   */
+  isSubtask?: boolean;
+  subtaskMinConfidence?: number;
 }
 
 /** Question keys must be [A-Za-z0-9_-]{1,64}; agent names aren't, so map them. */
@@ -159,11 +166,20 @@ export async function classify(task: Task, agents: Agent[], opts: ClassifyOption
   if (!opts.riskApproved && (risky === null || risky > 0.5)) {
     return { kind: "needs-approval", meta, explanation: `Jev flags this as possibly risky (${signals}). Waiting for Joe's approval.` };
   }
-  if (decompose !== null && decompose > 0.5) {
+  if (!opts.isSubtask && decompose !== null && decompose > 0.5) {
     return { kind: "refine", split: true, meta, explanation: `Jev thinks this should be split into sub-tasks (${signals}).` };
   }
   if (briefOk === null || briefOk < 0.3) {
     return { kind: "refine", split: false, meta, explanation: `Jev thinks the brief is unclear (${signals}).` };
+  }
+  const floor = opts.subtaskMinConfidence ?? 0.3;
+  if (opts.isSubtask && agent && meta.confidence < opts.minConfidence && meta.confidence >= floor) {
+    return {
+      kind: "assign",
+      agent,
+      meta,
+      explanation: `Jev's best fit for this sub-task is ${agent.name} (confidence ${meta.confidence.toFixed(2)}, below ${opts.minConfidence} but sub-tasks take the best fit; ${signals}).`,
+    };
   }
   if (!agent || meta.confidence < opts.minConfidence) {
     return {

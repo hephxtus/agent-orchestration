@@ -181,6 +181,7 @@ export class Orchestrator {
       minConfidence: config.jevMinConfidence,
       riskApproved: Boolean(s.riskFlagged[task.id]),
       parentResult,
+      isSubtask: task.parentIds.length > 0,
     });
 
     switch (c.kind) {

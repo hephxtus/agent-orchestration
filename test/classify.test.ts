@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { classify, buildQuestions, type ClassifyOptions } from "../src/classify.ts";
 import { makeDecideClient, DecisionsApiError, type Answer, type DecideClient } from "../src/decide.ts";
-import { AGENTS, task } from "./fixtures.ts";
+import { AGENTS, agent, task } from "./fixtures.ts";
 
 const wake = { "Claude Duet": { adapter: "schedule" as const }, "ChatGPT Dot": { adapter: "schedule" as const } };
 // Eligible order from the scorer is [ChatGPT Dot, Claude Duet] -> agent_0 = Dot, agent_1 = Duet.
@@ -108,5 +108,26 @@ describe("Decisions API client", () => {
   it("turns HTTP errors into DecisionsApiError", async () => {
     const f = (async () => new Response(JSON.stringify({ error: { code: 402, message: "Insufficient credits" } }), { status: 402 })) as typeof fetch;
     await expect(makeDecideClient({ apiKey: "k", model: "m", fetch: f }).decide("s", {})).rejects.toThrow("Insufficient credits");
+  });
+});
+
+describe("sub-tasks", () => {
+  it("never re-splits a sub-task and takes a lower-confidence best fit", async () => {
+    const { classify } = await import("../src/classify.ts");
+    const agents = [agent({ id: "a", name: "A", goodAt: "research" }), agent({ id: "b", name: "B", goodAt: "code" })];
+    const jev = {
+      decide: async () => ({ cost: 0, model: "jev", answers: {
+        work_kind: { type: "choice", choice: "research", probabilities: {}, confidence: 0.9 },
+        difficulty: { type: "score", score: 0.4 },
+        brief_ok: { type: "noul", noul: 0.8 },
+        decompose: { type: "noul", noul: 0.9 },
+        risky: { type: "noul", noul: 0.05 },
+        agent: { type: "choice", choice: "agent_0", probabilities: { agent_0: 0.34 }, confidence: 0.34 },
+      } }),
+    } as any;
+    const base = { wake: {}, jev, minConfidence: 0.6 };
+    expect((await classify(task({ name: "Compare NZ plans" }), agents, base)).kind).toBe("refine");
+    const sub = await classify(task({ name: "Compare NZ plans" }), agents, { ...base, isSubtask: true });
+    expect(sub.kind).toBe("assign");
   });
 });
