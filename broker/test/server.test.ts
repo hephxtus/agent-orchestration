@@ -10,7 +10,7 @@ let base: string;
 
 beforeAll(async () => {
   const docker = {
-    inspect: async () => ({ name: "agent-test-web", status: "running", running: true, health: "none", restart_count: 0 }),
+    inspect: async () => ({ name: "agent-pi", status: "running", running: true, health: "none", restart_count: 0 }),
     restart: async () => {},
   };
   // Policy-only tests: the classifier is explicitly off here. Its default-on behaviour is tested below.
@@ -77,8 +77,8 @@ describe("server", () => {
     expect((await post("/action", JSON.stringify({ pad: "x".repeat(5000) }))).status).toBe(413);
   });
   it("403 on denied action, 200 on allowed", async () => {
-    expect((await post("/action", JSON.stringify({ action: "exec", service: "test-web" }))).status).toBe(403);
-    expect((await post("/action", JSON.stringify({ action: "get_status", service: "test-web" }))).status).toBe(200);
+    expect((await post("/action", JSON.stringify({ action: "exec", service: "pi" }))).status).toBe(403);
+    expect((await post("/action", JSON.stringify({ action: "get_status", service: "pi" }))).status).toBe(200);
   });
   it("check-task returns a decision", async () => {
     const r = await post("/check-task", JSON.stringify({ name: "n", criteria: "c" }));

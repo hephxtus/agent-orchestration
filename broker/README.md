@@ -32,7 +32,7 @@ Flow: caller -> `broker` (policy router) -> `docker-proxy` (tecnativa/docker-soc
 
 ## Before deploying (Joe)
 
-1. Replace the placeholder in `src/allowlist.ts` with real services.
+1. Check `src/allowlist.ts`: it lists `hermes`, `pi` and `orchestrator` (container names from `docker-compose.yml`). A test fails if it drifts from that file. Change it only through a PR.
 2. Add `BROKER_TOKEN` (and `BROKER_APPROVAL_SECRET` if restart is wanted) to `.env` yourself.
 3. Review `docker-compose.broker.yml` and confirm the proxy image tag. Restart also needs `POST=1` and `ALLOW_RESTARTS=1` on the proxy, plus `RESTART_ENABLED=true`.
 4. Decide which caller joins `broker-internal`, and keep Hermes off it.

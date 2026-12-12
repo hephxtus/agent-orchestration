@@ -9,7 +9,7 @@ const SECRET = "test-secret-not-real";
 const NOW = 1_800_000_000;
 
 const RAW = {
-  Name: "/agent-test-web",
+  Name: "/agent-pi",
   RestartCount: 2,
   State: { Status: "running", Running: true, Health: { Status: "healthy", Log: [{ Output: "LOGSECRET" }] } },
   Config: { Env: ["API_KEY=hunter2"], Cmd: ["run"], Labels: { a: "b" } },
@@ -36,46 +36,46 @@ function mk(opts: { restartEnabled?: boolean; secret?: string | undefined } = {}
   });
   return { broker, calls: p.calls };
 }
-const validToken = () => makeApprovalToken(SECRET, "test-web", NOW + 60);
+const validToken = () => makeApprovalToken(SECRET, "pi", NOW + 60);
 
 describe("broker", () => {
   it("returns only sanitized fields", async () => {
     const { broker, calls } = mk();
     for (const action of ["get_status", "get_health"]) {
-      const r = await broker.execute({ action, service: "test-web" });
+      const r = await broker.execute({ action, service: "pi" });
       expect(r.ok).toBe(true);
-      expect(r.info).toEqual({ name: "agent-test-web", status: "running", running: true, health: "healthy", restart_count: 2 });
+      expect(r.info).toEqual({ name: "agent-pi", status: "running", running: true, health: "healthy", restart_count: 2 });
       const s = JSON.stringify(r);
       for (const bad of ["hunter2", "API_KEY", "LOGSECRET", "/etc", "Binds", "Labels", "Cmd"]) expect(s).not.toContain(bad);
     }
-    expect(calls.every((c) => c.method === "GET" && c.url === "http://docker-proxy:2375/containers/agent-test-web/json")).toBe(true);
+    expect(calls.every((c) => c.method === "GET" && c.url === "http://docker-proxy:2375/containers/agent-pi/json")).toBe(true);
   });
   it("makes no docker call for denied requests", async () => {
     const { broker, calls } = mk();
     const bad = [
-      { action: "exec", service: "test-web" },
+      { action: "exec", service: "pi" },
       { action: "get_status", service: "x" },
-      { action: "restart", service: "test-web" },
+      { action: "restart", service: "pi" },
     ];
     for (const c of bad) expect((await broker.execute(c)).ok).toBe(false);
     expect(calls).toHaveLength(0);
   });
   it("denies a valid restart token when RESTART_ENABLED is off", async () => {
     const { broker, calls } = mk({ restartEnabled: false });
-    const r = await broker.execute({ action: "restart", service: "test-web", approval_token: validToken() });
+    const r = await broker.execute({ action: "restart", service: "pi", approval_token: validToken() });
     expect(r.ok).toBe(false);
     expect(calls).toHaveLength(0);
   });
   it("restarts with valid token when enabled, then health checks", async () => {
     const { broker, calls } = mk({ restartEnabled: true });
-    const r = await broker.execute({ action: "restart", service: "test-web", approval_token: validToken() });
+    const r = await broker.execute({ action: "restart", service: "pi", approval_token: validToken() });
     expect(r.ok).toBe(true);
     expect(r.reason_code).toBe("restarted_healthy");
     expect(calls.map((c) => c.method)).toEqual(["POST", "GET"]);
   });
   it("never restarts without a secret", async () => {
     const { broker, calls } = mk({ restartEnabled: true, secret: undefined });
-    const r = await broker.execute({ action: "restart", service: "test-web", approval_token: validToken() });
+    const r = await broker.execute({ action: "restart", service: "pi", approval_token: validToken() });
     expect(r.ok).toBe(false);
     expect(calls).toHaveLength(0);
   });
