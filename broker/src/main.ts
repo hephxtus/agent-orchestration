@@ -1,6 +1,7 @@
 import { Broker } from "./broker.ts";
 import { DockerClient } from "./docker.ts";
 import { createBrokerServer } from "./server.ts";
+import { classifierConfigFromEnv } from "./classifier-config.ts";
 
 const env = process.env;
 const proxy = env["DOCKER_PROXY_URL"];
@@ -14,13 +15,7 @@ const broker = new Broker({
 const server = createBrokerServer({
   token: env["BROKER_TOKEN"],
   broker,
-  classifier: {
-    enabled: env["CLASSIFIER_ENABLED"],
-    apiKey: env["CLASSIFIER_API_KEY"],
-    url: env["CLASSIFIER_URL"],
-    model: env["CLASSIFIER_MODEL"],
-    fetchImpl: fetch as never,
-  },
+  classifier: { ...classifierConfigFromEnv(env), fetchImpl: fetch as never },
 });
 const port = Number(env["BROKER_PORT"] ?? 8670);
 const host = env["BROKER_HOST"] ?? "127.0.0.1";

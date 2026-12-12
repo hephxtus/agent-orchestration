@@ -45,7 +45,7 @@ services:
       BROKER_APPROVAL_SECRET: ${BROKER_APPROVAL_SECRET:-}
       RESTART_ENABLED: "false"
       CLASSIFIER_ENABLED: "false"
-      CLASSIFIER_API_KEY: ${CLASSIFIER_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}   # classifier reuses Jev's key; empty = deny
     # No `ports:` on purpose: nothing is published to the host.
     networks: [broker-internal]
     read_only: true

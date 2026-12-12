@@ -96,6 +96,11 @@ describe("broker source", () => {
     }
     expect(brokerCompose).not.toMatch(bad);
   });
+  it("passes the classifier key as OPENROUTER_API_KEY only, never CLASSIFIER_API_KEY", () => {
+    expect(brokerCompose).not.toMatch(/CLASSIFIER_API_KEY/);
+    expect(brokerCompose).toMatch(/OPENROUTER_API_KEY: \$\{OPENROUTER_API_KEY:-\}/);
+    expect(brokerCompose).toMatch(/CLASSIFIER_ENABLED: "false"/);
+  });
   it("has no hardcoded secrets", () => {
     for (const f of readdirSync(dir)) {
       expect(readFileSync(join(dir, f), "utf8"), f).not.toMatch(/sk-[A-Za-z0-9]{10,}/);

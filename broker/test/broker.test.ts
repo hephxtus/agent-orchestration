@@ -3,6 +3,7 @@ import { Broker } from "../src/broker.ts";
 import { DockerClient, type FetchLike } from "../src/docker.ts";
 import { makeApprovalToken } from "../src/approval.ts";
 import { classify, tighten, type ClassifierFetch } from "../src/classifier.ts";
+import { classifierConfigFromEnv } from "../src/classifier-config.ts";
 
 const SECRET = "test-secret-not-real";
 const NOW = 1_800_000_000;
@@ -109,6 +110,25 @@ describe("classifier", () => {
     const noKey = vi.fn();
     expect(await classify(task, { ...full, apiKey: undefined, fetchImpl: noKey as never })).toBe("deny");
     expect(noKey).not.toHaveBeenCalled();
+  });
+  it("reads its key from OPENROUTER_API_KEY only, never CLASSIFIER_API_KEY", () => {
+    expect(classifierConfigFromEnv({ OPENROUTER_API_KEY: "k" }).apiKey).toBe("k");
+    expect(classifierConfigFromEnv({ CLASSIFIER_API_KEY: "old" }).apiKey).toBeUndefined();
+  });
+  it("a missing OPENROUTER_API_KEY denies with no network call, even when enabled", async () => {
+    const f = vi.fn();
+    const g = vi.spyOn(globalThis, "fetch");
+    const cfg = classifierConfigFromEnv({ CLASSIFIER_ENABLED: "true", CLASSIFIER_API_KEY: "old" });
+    expect(await classify(task, { ...cfg, fetchImpl: f as never })).toBe("deny");
+    expect(f).not.toHaveBeenCalled();
+    expect(g).not.toHaveBeenCalled();
+    g.mockRestore();
+  });
+  it("stays off with OPENROUTER_API_KEY set but CLASSIFIER_ENABLED unset", async () => {
+    const f = vi.fn();
+    const cfg = classifierConfigFromEnv({ OPENROUTER_API_KEY: "k" });
+    expect(await classify(task, { ...cfg, fetchImpl: f as never })).toBe("skipped");
+    expect(f).not.toHaveBeenCalled();
   });
   it("uses the code defaults for url and model when env leaves them unset or empty", async () => {
     const f = vi.fn(async () => ({ ok: true, json: async () => ({ answers: { route: { type: "choice", choice: "allow" } } }) }));
