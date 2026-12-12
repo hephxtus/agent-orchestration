@@ -92,6 +92,8 @@ services:
       PI_TIMEOUT_SEC: "1800"
       # Optional fine-grained GitHub token for pushing pi's branches and opening PRs.
       GH_TOKEN: ${GH_TOKEN:-}
+      # pi reads its Agent Hub tasks and writes Result/Outcome via the notion-task tool.
+      NOTION_TOKEN: ${NOTION_TOKEN:?set NOTION_TOKEN in .env}
       TZ: "Pacific/Auckland"
     volumes:
       - pi-workspace:/workspace

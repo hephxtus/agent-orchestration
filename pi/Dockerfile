@@ -24,6 +24,12 @@ RUN npm install -g --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSIO
 # Adapter (TypeScript run directly by Node 24's type stripping; no build step).
 COPY adapter/ /app/
 COPY AGENTS.md /home/node/.pi/agent/AGENTS.md
+# notion-task: pi's narrow Notion tool (read a task, write Result/Outcome on its own tasks).
+RUN printf '#!/bin/sh\nexec node /app/notion-task.ts "$@"\n' > /usr/local/bin/notion-task && chmod 755 /usr/local/bin/notion-task
+# Headless Claude runs get no service secrets: the wrapper strips them before starting Claude.
+RUN mv /usr/local/bin/claude /usr/local/bin/claude-real \
+ && printf '#!/bin/sh\nexec env -u NOTION_TOKEN -u GH_TOKEN -u OPENROUTER_API_KEY -u PI_A2A_TOKEN -u PI_WEBHOOK_SECRET /usr/local/bin/claude-real "$@"\n' > /usr/local/bin/claude \
+ && chmod 755 /usr/local/bin/claude
 RUN mkdir -p /workspace && chown -R node:node /workspace /home/node
 
 USER node

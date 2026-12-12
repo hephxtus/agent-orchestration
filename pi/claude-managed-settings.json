@@ -12,7 +12,8 @@
       "Bash(git switch main*)",
       "Bash(git worktree remove*)",
       "Bash(gh pr create*)",
-      "Bash(gh pr merge*)"
+      "Bash(gh pr merge*)",
+      "Bash(notion-task*)"
     ]
   }
 }

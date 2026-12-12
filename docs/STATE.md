@@ -77,6 +77,10 @@ to Agent Hub), optionally `DISCORD_WEBHOOK_URL`, and wake entries for Hermes / p
   can't read `.env` files, push or open/merge PRs (`pi/claude-managed-settings.json`).
   Note: Windows `git worktree list` shows pi's worktrees as prunable (container paths);
   don't run `git worktree prune` on Windows while pi has work open.
+  pi has `NOTION_TOKEN` and a narrow `notion-task` command (`pi/adapter/notion-task.ts`):
+  read a task page, and write Result/Outcome only on tasks assigned to pi, never Status.
+  The `claude` wrapper in pi strips NOTION_TOKEN, GH_TOKEN, OPENROUTER_API_KEY and the pi
+  secrets before starting headless Claude, which is also denied `notion-task`.
 
 ## In Notion: Agent Hub
 
