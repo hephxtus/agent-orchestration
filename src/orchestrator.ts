@@ -223,7 +223,14 @@ export class Orchestrator {
     try {
       r = await this.d.refiner.refine(task, reason, split, round);
     } catch (err) {
-      return this.escalate(task, `${reason} Refining via ${config.refinerAgent} failed: ${String(err instanceof Error ? err.message : err).slice(0, 200)}`);
+      // A failed refinement uses up a round; the task stays Queued and the next poll tries again.
+      // Only after maxRefinements rounds does it go to Joe.
+      const msg = String(err instanceof Error ? err.message : err).slice(0, 300);
+      await hub.log({ title: `Refine round ${round} failed on ${label(task)}`, kind: "Error", details: `${reason} ${config.refinerAgent}: ${msg}`, taskId: task.id });
+      if (round >= config.maxRefinements) {
+        return this.escalate(task, `${reason} Refining via ${config.refinerAgent} failed ${round} times, last: ${msg}`);
+      }
+      return;
     }
 
     switch (r.kind) {

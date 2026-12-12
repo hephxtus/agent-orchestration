@@ -41,13 +41,40 @@ export function a2aReplyText(json: any): string {
     ...(r?.message?.parts ?? r?.parts ?? []),
     ...(r?.task?.status?.message?.parts ?? r?.status?.message?.parts ?? []),
   ];
-  return parts.map((p) => p?.text ?? "").filter(Boolean).join("\n");
+  // Artifacts and the status message often carry the same text: keep each once.
+  return [...new Set(parts.map((p) => p?.text ?? "").filter(Boolean))].join("\n");
+}
+
+/** Every balanced {...} in the text, outermost first, ignoring braces inside strings. */
+function jsonCandidates(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0, start = -1, inStr = false, esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"' && depth > 0) inStr = true;
+    else if (c === "{") { if (depth++ === 0) start = i; }
+    else if (c === "}" && depth > 0 && --depth === 0) out.push(text.slice(start, i + 1));
+  }
+  return out;
 }
 
 export function parseRefinement(text: string): Refinement {
-  const m = text.match(/\{[\s\S]*\}/);
-  if (!m) throw new Error("no JSON in Hermes' reply");
-  const j = JSON.parse(m[0]);
+  const objs = jsonCandidates(text).flatMap((c) => {
+    try {
+      const j = JSON.parse(c);
+      return j && typeof j === "object" && "kind" in j ? [j] : [];
+    } catch {
+      return [];
+    }
+  });
+  if (!objs.length) throw new Error(`no refinement JSON in Hermes' reply${text ? `: "${text.slice(0, 120)}"` : " (empty reply)"}`);
+  const j = objs[0];
   const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   if (j.kind === "rewrite" && str(j.name)) {
     return { kind: "rewrite", name: str(j.name).slice(0, 300), successCriteria: str(j.successCriteria).slice(0, 1500), note: str(j.note) };
@@ -64,7 +91,7 @@ export function parseRefinement(text: string): Refinement {
   throw new Error("Hermes' reply was not a valid refinement");
 }
 
-export function makeHermesRefiner(cfg: AgentWakeConfig, env: NodeJS.ProcessEnv, f: typeof fetch = fetch): Refiner {
+export function makeHermesRefiner(cfg: AgentWakeConfig, env: NodeJS.ProcessEnv, f: typeof fetch = fetch, pollMs = 3000): Refiner {
   return {
     async refine(task, reason, split, round) {
       if (!cfg.url) throw new Error("Hermes url missing");
@@ -90,8 +117,23 @@ export function makeHermesRefiner(cfg: AgentWakeConfig, env: NodeJS.ProcessEnv, 
         }),
         signal: AbortSignal.timeout(180_000),
       });
-      const json = (await res.json().catch(() => null)) as any;
+      let json = (await res.json().catch(() => null)) as any;
       if (!res.ok || json?.error) throw new Error(`Hermes refine failed: ${json?.error?.message ?? `HTTP ${res.status}`}`);
+      // If Hermes hands back a task still running, poll GetTask until it finishes.
+      const deadline = Date.now() + 180_000;
+      const state = (j: any) => j?.result?.task?.status?.state ?? j?.result?.status?.state;
+      const id = json?.result?.task?.id ?? json?.result?.id;
+      while (id && ["TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"].includes(state(json)) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, pollMs));
+        const g = await f(cfg.url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify({ jsonrpc: "2.0", id: `get-${id}`, method: "GetTask", params: { id } }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        json = (await g.json().catch(() => null)) as any;
+        if (json?.error) throw new Error(`Hermes refine failed: ${json.error.message}`);
+      }
       return parseRefinement(a2aReplyText(json));
     },
   };

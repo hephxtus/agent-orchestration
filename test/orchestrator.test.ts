@@ -226,6 +226,21 @@ describe("orchestrator with Jev", () => {
     expect(t.agentIds).toEqual(["cc"]);
   });
 
+  it("retries a failed refinement and only goes to Joe after the round limit", async () => {
+    let calls = 0;
+    const failing = { async refine(): Promise<never> { calls++; throw new Error("no refinement JSON in Hermes' reply (empty reply)"); } };
+    const { hub, o, sent } = jevSetup(jevWith(() => unsure), failing);
+    hub.tasks.set("t1", task({ name: "vague" }));
+    await o.tick();
+    expect(hub.tasks.get("t1")!.status).toBe("Queued");
+    expect(sent).toHaveLength(0);
+    await o.tick();
+    await o.tick();
+    expect(calls).toBe(3);
+    expect(hub.tasks.get("t1")!.status).toBe("Needs input");
+    expect(sent.join("\n")).toContain("failed 3 times");
+  });
+
   it("escalates instead of refining when no refiner is configured", async () => {
     const { hub, o } = jevSetup(jevWith(() => unsure), null);
     hub.tasks.set("t1", task({ name: "vague" }));

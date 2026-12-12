@@ -32,3 +32,28 @@ describe("Hermes refinement", () => {
     expect(req.body.method).toBe("SendMessage");
   });
 });
+
+describe("Hermes refinement, robustness", () => {
+  const rw = '{"kind":"rewrite","name":"Write a {short} overview","successCriteria":"300 words"}';
+  it("reads a reply where artifact and status message repeat the same JSON", () => {
+    const json = { result: { task: { status: { state: "TASK_STATE_COMPLETED", message: { parts: [{ text: rw }] } }, artifacts: [{ parts: [{ text: rw }] }] } } };
+    expect(parseRefinement(a2aReplyText(json))).toMatchObject({ kind: "rewrite", name: "Write a {short} overview" });
+  });
+  it("skips non-refinement JSON and says what it got when there is none", () => {
+    expect(parseRefinement('note {"a":1} then ' + rw)).toMatchObject({ kind: "rewrite" });
+    expect(() => parseRefinement("Sure, I'll look into it")).toThrow(/Sure, I'll look/);
+    expect(() => parseRefinement("")).toThrow(/empty reply/);
+  });
+  it("polls GetTask when Hermes returns a task still working", async () => {
+    const replies = [
+      { result: { task: { id: "h1", status: { state: "TASK_STATE_WORKING" } } } },
+      { result: { id: "h1", status: { state: "TASK_STATE_WORKING" } } },
+      { result: { id: "h1", status: { state: "TASK_STATE_COMPLETED" }, artifacts: [{ parts: [{ text: rw }] }] } },
+    ];
+    let i = 0;
+    const f = (async () => new Response(JSON.stringify({ jsonrpc: "2.0", ...replies[i++] }), { status: 200 })) as unknown as typeof fetch;
+    const r = await makeHermesRefiner({ adapter: "a2a", url: "http://hermes:9900/" }, {}, f, 1).refine(task(), "unsure", false, 1);
+    expect(r.kind).toBe("rewrite");
+    expect(i).toBe(3);
+  });
+});
