@@ -102,7 +102,7 @@ services:
     environment:
       NOTION_TOKEN: ${NOTION_TOKEN:?set NOTION_TOKEN in .env}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}     # optional LLM tiebreak in the router
-      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}  # headless claude -p worker
+      PI_A2A_TOKEN: ${PI_A2A_TOKEN:-}
       HERMES_A2A_TOKEN: ${HERMES_A2A_TOKEN:-}
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
       POLL_INTERVAL_SEC: "45"

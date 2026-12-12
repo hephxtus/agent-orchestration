@@ -10,16 +10,18 @@
 - `router.ts`: hard filters (personal data vs `Data allowed`, wakeable, not already tried),
   then score by skill overlap with `Good at` / `Can reach` plus latency. Optional
   OpenRouter LLM tiebreak when the top two are close. Explanation is logged.
-- `wake.ts`: adapters `schedule` (no-op), `webhook`, `a2a` (JSON-RPC message/send),
-  `claude-fire`, and `claude-cli` (runs headless `claude -p` on Joe's subscription with
-  only `CLAUDE_CODE_OAUTH_TOKEN` passed through, and writes Result/Outcome back).
+- `wake.ts`: adapters `schedule` (no-op), `webhook`, `a2a` (v1.0 JSON-RPC SendMessage),
+  and `claude-fire`. Headless Claude (`claude -p`) runs inside the pi worker, not in the
+  orchestrator, so the orchestrator image has no Claude CLI or Claude token. (A
+  `claude-cli` adapter remains in code, unused.)
 - `loop.ts`: pure decision function. Done/Needs input go to Joe; Failed retries then
   reroutes; Blocked reroutes; retries and reroutes are child tasks; hop limit and
   deadlines escalate/expire; `Needs my approval` blocks any wake.
 - `orchestrator.ts` + `main.ts`: polling loop (45 s), local state in `data/state.json`,
   `--once` and `--dry-run` flags. Notifications go to a Discord webhook if set.
 - Which agents can be woken how: `agents.config.json` (see `agents.config.example.json`).
-- Runs as the `orchestrator` service in `docker-compose.yml` (image has the Claude CLI).
+- Runs as the `orchestrator` service in `docker-compose.yml`. Wakes Hermes
+  (`http://hermes:9900/`, HERMES_A2A_TOKEN) and pi (`http://pi:8650/`, PI_A2A_TOKEN) over A2A.
 
 **Needed before it runs live:** `NOTION_TOKEN` (a Notion internal integration with access
 to Agent Hub), optionally `DISCORD_WEBHOOK_URL`, and wake entries for Hermes / pi.

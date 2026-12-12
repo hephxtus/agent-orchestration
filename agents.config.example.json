@@ -1,9 +1,26 @@
 {
   "_comment": "Keys are agent names exactly as in the Agents database. tokenEnv names an env var in .env; never put secrets here.",
-  "Hermes": { "adapter": "a2a", "url": "http://hermes:9900/", "tokenEnv": "HERMES_A2A_TOKEN" },
-  "My pi agent": { "adapter": "a2a", "url": "http://pi:8650/", "tokenEnv": "PI_A2A_TOKEN" },
-  "OpenClaw": { "adapter": "a2a", "url": "http://openclaw:8000/", "tokenEnv": "OPENCLAW_A2A_TOKEN" },
-  "Claude Code (cloud task)": { "adapter": "claude-fire", "url": "https://<your-fire-url>", "tokenEnv": "CLAUDE_FIRE_TOKEN" },
-  "Claude Code (headless)": { "adapter": "claude-cli", "args": ["--model", "sonnet"], "timeoutSec": 900 },
-  "Claude Duet": { "adapter": "schedule" }
+  "Hermes": {
+    "adapter": "a2a",
+    "url": "http://hermes:9900/",
+    "tokenEnv": "HERMES_A2A_TOKEN"
+  },
+  "My pi agent": {
+    "adapter": "a2a",
+    "url": "http://pi:8650/",
+    "tokenEnv": "PI_A2A_TOKEN"
+  },
+  "OpenClaw": {
+    "adapter": "a2a",
+    "url": "http://openclaw:8000/",
+    "tokenEnv": "OPENCLAW_A2A_TOKEN"
+  },
+  "Claude Code (cloud task)": {
+    "adapter": "claude-fire",
+    "url": "https://<your-fire-url>",
+    "tokenEnv": "CLAUDE_FIRE_TOKEN"
+  },
+  "Claude Duet": {
+    "adapter": "schedule"
+  }
 }
