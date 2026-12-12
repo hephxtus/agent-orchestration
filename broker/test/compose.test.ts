@@ -72,6 +72,17 @@ describe("broker compose", () => {
       expect(p).toContain(`${k}: "0"`);
     }
   });
+  it("proxy keeps read_only and has a writable haproxy config path", () => {
+    const p = code(blocks["docker-proxy"]!);
+    expect(p).toMatch(/read_only: true/);
+    expect(p).toMatch(/tmpfs: \[.*\/usr\/local\/etc\/haproxy.*\]/);
+  });
+  it("the docker socket is mounted into no service except docker-proxy", () => {
+    for (const [name, block] of Object.entries(blocks)) {
+      if (name === "docker-proxy") continue;
+      expect(code(block), name).not.toMatch(/docker\.sock/);
+    }
+  });
   it("network is internal", () => {
     expect(brokerCompose).toMatch(/internal: true/);
   });
