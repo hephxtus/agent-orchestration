@@ -83,6 +83,10 @@ to Agent Hub), optionally `DISCORD_WEBHOOK_URL`, and wake entries for Hermes / p
   Agent Log entries, Queued hand-off tasks (Agent empty) and its own Agents row. Never Status.
   The `claude` wrapper in pi strips NOTION_TOKEN, GH_TOKEN, OPENROUTER_API_KEY and the pi
   secrets before starting headless Claude, which is also denied `notion-task`.
+- **After editing hermes/SOUL.md:** `docker compose up -d hermes-seed`, then
+  `docker exec agent-hermes /opt/hermes/.venv/bin/hermes sessions refresh-prompts`. Hermes
+  stores each session's system prompt, so an ongoing Discord chat keeps the old SOUL until
+  refreshed (a restart alone doesn't do it).
 
 ## In Notion: Agent Hub
 
