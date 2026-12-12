@@ -24,9 +24,12 @@ export interface State {
   a2a: Record<string, { agentName: string; a2aTaskId: string; since: string }>;
   /** taskIds flagged as worked on by an agent the orchestrator never woke */
   flagged: Record<string, string>;
+  /** service -> when Joe was told it looked unhealthy (cleared when it recovers) */
+  unhealthy: Record<string, { since: string; detail: string }>;
+  lastHealthSweep?: string;
 }
 
-const EMPTY: State = { lastPoll: null, woken: {}, handled: {}, exclude: {}, approvalNotified: {}, refinements: {}, riskFlagged: {}, splits: {}, hints: {}, a2a: {}, flagged: {} };
+const EMPTY: State = { lastPoll: null, woken: {}, handled: {}, exclude: {}, approvalNotified: {}, refinements: {}, riskFlagged: {}, splits: {}, hints: {}, a2a: {}, flagged: {}, unhealthy: {} };
 
 export class StateStore {
   state: State;

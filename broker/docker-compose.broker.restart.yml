@@ -1,0 +1,15 @@
+# Opt-in override that lets the broker actually restart containers. Joe asked for this on
+# 2026-12-12: "tell Hermes to restart the containers" should go through the broker, with
+# BROKER_TOKEN alone (no separate approval secret). The approval gate is the orchestrator's:
+# it only asks for a restart after Joe unticks "Needs my approval" on the restart task.
+# Only allowlisted services (broker/src/allowlist.ts); Hermes and pi aren't on this network.
+#   docker compose --env-file .env -f broker/docker-compose.broker.yml -f broker/docker-compose.broker.restart.yml up -d
+services:
+  docker-proxy:
+    environment:
+      POST: "1"            # needed for POST /containers/{id}/restart ...
+      ALLOW_RESTARTS: "1"  # ... and only restart is opened (no start/stop/exec/create)
+  broker:
+    environment:
+      RESTART_ENABLED: "true"
+      RESTART_AUTH: "bearer"

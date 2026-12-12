@@ -1,0 +1,18 @@
+# Override that puts ONLY the orchestrator on the broker's internal network, so the routing
+# service (plain code, no model) can check agent health and, with Joe's approval, restart them.
+# Hermes and pi stay off this network. Start the broker stack first (it owns the network):
+#   docker compose --env-file .env -f broker/docker-compose.broker.yml up -d
+#   docker compose -f docker-compose.yml -f broker/docker-compose.orchestrator.yml up -d orchestrator
+# Joe chose (2026-12-12): BROKER_TOKEN alone can restart (broker RESTART_AUTH=bearer), and the
+# orchestrator only asks after Joe unticks "Needs my approval" on a restart task.
+services:
+  orchestrator:
+    environment:
+      BROKER_URL: http://broker:8670
+      BROKER_TOKEN: ${BROKER_TOKEN:-}
+    networks: [default, broker-internal]
+
+networks:
+  broker-internal:
+    external: true
+    name: agent-broker_broker-internal

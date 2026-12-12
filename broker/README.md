@@ -9,11 +9,21 @@ Flow: caller -> `broker` (policy router) -> `docker-proxy` (tecnativa/docker-soc
 - `POST /check-task` with `name`, `criteria`, optional `routing_hints` -> `decision` (allow, deny, queue) and `reason_code`
 - Both need `Authorization: Bearer $BROKER_TOKEN`.
 
+## Restart mode chosen by Joe (2026-12-12)
+
+Joe chose to let `BROKER_TOKEN` restart allowlisted containers without a separate approval
+secret: `broker/docker-compose.broker.restart.yml` sets `RESTART_AUTH=bearer`,
+`RESTART_ENABLED=true` and opens only restarts on the proxy. The approval gate moves to the
+orchestrator, the only caller on `broker-internal` (`broker/docker-compose.orchestrator.yml`):
+it handles "Restart <service>" / "restart the containers" tasks itself and calls the broker only
+after Joe unticks "Needs my approval" on that task. Without the override, the default mode still
+needs an HMAC approval token.
+
 ## Env vars (names only)
 
 `BROKER_TOKEN` (required, broker won't start without it), `BROKER_HOST` (default 127.0.0.1),
 `BROKER_PORT` (default 8670), `DOCKER_PROXY_URL` (required), `BROKER_APPROVAL_SECRET`,
-`RESTART_ENABLED` (default off), `CLASSIFIER_ENABLED` (default on; only an explicit `false` turns it off), `OPENROUTER_API_KEY` (secret, env only; the same key Jev uses), optional `CLASSIFIER_URL` / `CLASSIFIER_MODEL` overrides (defaults in code).
+`RESTART_ENABLED` (default off), `RESTART_AUTH` (`approval` default; `bearer` = BROKER_TOKEN may restart), `CLASSIFIER_ENABLED` (default on; only an explicit `false` turns it off), `OPENROUTER_API_KEY` (secret, env only; the same key Jev uses), optional `CLASSIFIER_URL` / `CLASSIFIER_MODEL` overrides (defaults in code).
 
 ## Threat model
 

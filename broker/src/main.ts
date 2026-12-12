@@ -11,6 +11,8 @@ const broker = new Broker({
   docker: new DockerClient(proxy),
   approvalSecret: env["BROKER_APPROVAL_SECRET"],
   restartEnabled: env["RESTART_ENABLED"] === "true",
+  // Only the exact value "bearer" switches off approval tokens; anything else keeps them.
+  restartAuth: env["RESTART_AUTH"] === "bearer" ? "bearer" : "approval",
 });
 const server = createBrokerServer({
   token: env["BROKER_TOKEN"],

@@ -8,6 +8,7 @@ import { classify } from "./classify.ts";
 import type { DecideClient } from "./decide.ts";
 import type { Refiner } from "./refine.ts";
 import { isNoticeStatus, type Noticer, type NoticeStatus } from "./notice.ts";
+import { type BrokerClient, serviceForUrl, isHealthy, describe as describeContainer, findApprovalToken, restartTargets, makeApprovalToken } from "./broker.ts";
 import { wakeAgent, pollA2ATask, type WakeDeps } from "./wake.ts";
 
 export type Hub = Pick<AgentHub, "agents" | "openTasks" | "getTask" | "updateTask" | "writeResult" | "createChildTask" | "log"> &
@@ -26,6 +27,8 @@ export interface Deps {
   /** Hermes, told (no reply needed) when a task reaches Done or Needs input. null = no notice. */
   notice?: Noticer | null;
   now?: () => Date;
+  /** Docker broker client (health, approved restarts). null = no broker. */
+  broker?: BrokerClient | null;
 }
 
 const label = (t: Task) => (t.taskId ? `#${t.taskId} "${t.name}"` : `"${t.name}"`);
@@ -87,6 +90,7 @@ export class Orchestrator {
     this.agentsById = new Map(agents.map((a) => [a.id, a]));
 
     if (!this.d.config.dryRun) await this.pollRunning();
+    if (!this.d.config.dryRun) await this.healthSweep().catch((err) => console.error("[orchestrator] health sweep failed:", err));
 
     const since = store.state.lastPoll ? new Date(new Date(store.state.lastPoll).getTime() - 120_000) : undefined;
     const tasks = await hub.openTasks(since);
@@ -177,6 +181,8 @@ export class Orchestrator {
     const { hub, store, config, notifier } = this.d;
     const s = store.state;
     const at = this.now().toISOString();
+    const restartOf = restartTargets(task.name);
+    if (restartOf.length) return this.handleRestart(task, restartOf);
     const parentResult = task.parentIds[0] ? await hub.getTask(task.parentIds[0]).then((p) => p.result).catch(() => "") : "";
     const c = await classify(task, agents, {
       exclude: s.exclude[task.id],
@@ -292,8 +298,9 @@ export class Orchestrator {
       res = { ok: false, detail: String(err instanceof Error ? err.message : err).slice(0, 200) };
     }
     if (!res.ok) {
-      await hub.log({ title: `Could not wake ${agent.name}`, kind: "Error", details: `${label(task)}: ${res.detail}`, taskId: task.id, agentId: agent.id });
-      await notifier.send(`Couldn't wake ${agent.name} for ${label(task)} (${res.detail}). ${task.url}`);
+      const container = await this.containerNote(cfg?.url);
+      await hub.log({ title: `Could not wake ${agent.name}`, kind: "Error", details: `${label(task)}: ${res.detail}${container}`, taskId: task.id, agentId: agent.id });
+      await notifier.send(`Couldn't wake ${agent.name} for ${label(task)} (${res.detail}${container}). ${task.url}`);
       return;
     }
     // Schedule-only agents find work through a "Status = Queued" view, so leave those Queued.
@@ -326,6 +333,117 @@ export class Orchestrator {
     const why = `${label(task)} is ${task.status} with ${who}, but the orchestrator never assigned or woke it.`;
     await this.d.hub.log({ title: `Unrouted work on ${label(task)}`, kind: "Error", details: why, taskId: task.id, agentId });
     await this.d.notifier.send(`Check this: ${why} ${task.url}`);
+  }
+
+  /** " Container: exited, 3 restarts" for a failed wake, when the broker can tell us. */
+  private async containerNote(url: string | undefined): Promise<string> {
+    const service = serviceForUrl(url);
+    if (!this.d.broker || !service) return "";
+    const h = await this.d.broker.health(service);
+    return `. Container ${service}: ${describeContainer(h)}`;
+  }
+
+  /**
+   * Every few minutes, ask the broker about each agent container. Tell Joe once when one goes
+   * down or unhealthy, and once when it recovers. Never restarts anything by itself.
+   */
+  private async healthSweep(): Promise<void> {
+    const { broker, store, config, hub, notifier } = this.d;
+    if (!broker) return;
+    const s = store.state;
+    const last = s.lastHealthSweep ? new Date(s.lastHealthSweep).getTime() : 0;
+    if (this.now().getTime() - last < 5 * 60_000) return;
+    s.lastHealthSweep = this.now().toISOString();
+    const services = new Set<string>();
+    for (const cfg of Object.values(config.agentWake)) {
+      const svc = serviceForUrl(cfg.url);
+      if (svc) services.add(svc);
+    }
+    for (const service of services) {
+      const h = await broker.health(service);
+      if (!h.ok && !h.info) {
+        // The broker itself couldn't answer: don't blame the agent.
+        console.warn(`[orchestrator] broker health for ${service}: ${h.reason_code}`);
+        continue;
+      }
+      const bad = s.unhealthy[service];
+      if (!isHealthy(h) && !bad) {
+        const detail = describeContainer(h);
+        s.unhealthy[service] = { since: this.now().toISOString(), detail };
+        await hub.log({ title: `Agent container ${service} is ${detail}`, kind: "Error", details: `Broker health check: ${detail}. Restarts need Joe's approval: create a task "Restart ${service}".` });
+        await notifier.send(`Agent container ${service} looks down (${detail}). To restart it, create a task "Restart ${service}" and approve it.`);
+      } else if (isHealthy(h) && bad) {
+        delete s.unhealthy[service];
+        await hub.log({ title: `Agent container ${service} recovered`, kind: "Finding", details: `Healthy again (was ${bad.detail} since ${bad.since}).` });
+        await notifier.send(`Agent container ${service} is healthy again.`);
+      }
+    }
+    store.save();
+  }
+
+  /**
+   * "Restart <service>" / "restart the containers" tasks are handled here by code, never by an
+   * LLM agent. They ALWAYS wait for Joe to untick "Needs my approval" first: this is the approval
+   * gate (Joe chose on 2026-12-12 to let BROKER_TOKEN restart once he has approved). If the broker
+   * is ever put back in approval-token mode, a token is minted from BROKER_APPROVAL_SECRET or
+   * taken from Success criteria.
+   */
+  private async handleRestart(task: Task, services: string[]): Promise<void> {
+    const { hub, store, notifier, broker, config } = this.d;
+    const s = store.state;
+    const at = this.now().toISOString();
+    const what = services.join(", ");
+    // Joe has approved once he unticks "Needs my approval" after we (or the task) asked for it.
+    if (!s.riskFlagged[task.id] && !s.approvalNotified[task.id]) {
+      s.riskFlagged[task.id] = at;
+      s.approvalNotified[task.id] = at;
+      await hub.updateTask(task.id, { needsApproval: true });
+      await hub.log({ title: `Held ${label(task)} for approval`, kind: "Finding", details: `Restart of ${what} requested. Restarts always need Joe's approval.`, taskId: task.id });
+      await this.tell(task, `Approval needed to restart ${what}. Untick "Needs my approval" on ${label(task)} to go ahead. ${task.url}`);
+      return;
+    }
+    if (!broker) return this.escalate(task, `can't restart ${what}: the orchestrator isn't connected to the broker`);
+
+    const secret = config.brokerApprovalSecret;
+    const pasted = findApprovalToken(task.successCriteria);
+    s.handled[task.id] = { action: `restart:${what}`, at };
+    store.save();
+    await hub.updateTask(task.id, { status: "In progress", claimedAt: at });
+
+    const lines: string[] = [];
+    let allOk = true;
+    for (const service of services) {
+      const token = secret ? makeApprovalToken(secret, service, Math.floor(this.now().getTime() / 1000) + 300) : (pasted ?? undefined);
+      if (service === "orchestrator") {
+        // Restarting ourselves ends this process: report first. The broker brings us back.
+        lines.push("orchestrator: restart requested (this service restarts itself; it reports from the Agent Log when back)");
+        await this.finishRestart(task, lines, allOk);
+        await hub.log({ title: "Restarting the orchestrator", kind: "Finding", details: `Requested by ${label(task)}.`, taskId: task.id });
+        await broker.restart(service, token);
+        return;
+      }
+      const r = await broker.restart(service, token);
+      const ok = isHealthy(r);
+      allOk &&= ok;
+      if (ok) delete s.unhealthy[service];
+      lines.push(`${service}: ${ok ? "restarted, healthy" : `not restarted (${r.reason_code ?? describeContainer(r)})`}`);
+      await hub.log({ title: `Restart ${service}: ${ok ? "ok" : "failed"}`, kind: ok ? "Finding" : "Error", details: `${r.reason_code ?? ""} ${describeContainer(r)}`.trim(), taskId: task.id });
+    }
+    await this.finishRestart(task, lines, allOk);
+  }
+
+  private async finishRestart(task: Task, lines: string[], ok: boolean): Promise<void> {
+    const text = `Restart: ${lines.join("; ")}.`;
+    await this.d.hub.writeResult(task.id, text, ok ? "Done" : "Failed");
+    await this.d.hub.updateTask(task.id, { status: ok ? "Done" : "Failed" });
+    this.d.store.save();
+    await this.tell(task, `${text} ${task.url}`, ok ? "Done" : "Needs input");
+  }
+
+  /** Tell Joe on Discord, and Hermes (which relays to Joe in Discord). */
+  private async tell(task: Task, msg: string, status: NoticeStatus = "Needs input"): Promise<void> {
+    await this.d.notifier.send(msg);
+    await this.noticeHermes({ ...task, result: msg }, status, status);
   }
 
   /** Check A2A tasks agents are running; write finished results back to Notion for them. */

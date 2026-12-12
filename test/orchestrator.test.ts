@@ -494,3 +494,61 @@ describe("routeNow", () => {
     expect(hub.tasks.get("t1")!.status).toBe("Claimed");
   });
 });
+
+describe("restart tasks", () => {
+  function setup(secret: string | null) {
+    const hub = new FakeHub([agent({ id: "pi", name: "My pi agent", wakeMethod: "Webhook" })]);
+    const sent: string[] = [];
+    const restarts: { service: string; token: string }[] = [];
+    const broker = {
+      health: async () => ({ ok: true, info: { running: true, health: "healthy" } }),
+      restart: async (service: string, token: string) => (restarts.push({ service, token }), { ok: true, reason_code: "restarted_healthy", info: { running: true, health: "healthy" } }),
+    };
+    const o = new Orchestrator({
+      hub, store: new MemoryStateStore(), notifier: { send: async (m) => void sent.push(m) },
+      config: config({ brokerApprovalSecret: secret, agentWake: { "My pi agent": { adapter: "a2a", url: "http://pi:8650/" } } }),
+      wake: { env: {}, fetch }, jev: null, refiner: null, broker,
+    });
+    return { hub, o, sent, restarts };
+  }
+
+  it("holds for Joe's approval, then restarts through the broker and reports", async () => {
+    const { hub, o, sent, restarts } = setup("s3cret");
+    hub.tasks.set("t1", task({ name: "Restart the containers" }));
+    await o.tick();
+    const t = hub.tasks.get("t1")!;
+    expect(t.needsApproval).toBe(true);
+    expect(t.agentIds).toEqual([]);
+    await o.tick();
+    expect(restarts).toHaveLength(0); // never without approval
+    t.needsApproval = false; // Joe approves in Notion
+    await o.tick();
+    expect(restarts.map((r) => r.service)).toEqual(["hermes", "pi", "orchestrator"]);
+    expect(t.status).toBe("Done");
+    expect(t.result).toContain("pi: restarted, healthy");
+    expect(sent.join("\n")).toContain("Approval needed to restart hermes, pi, orchestrator");
+    await o.tick();
+    expect(restarts).toHaveLength(3); // done once
+  });
+
+  it("restarts with BROKER_TOKEN alone (no approval token) once Joe approves", async () => {
+    const { hub, o, restarts } = setup(null);
+    hub.tasks.set("t1", task({ name: "Restart pi" }));
+    await o.tick();
+    expect(restarts).toHaveLength(0);
+    hub.tasks.get("t1")!.needsApproval = false;
+    await o.tick();
+    expect(restarts).toEqual([{ service: "pi", token: undefined }]);
+    expect(hub.tasks.get("t1")!.status).toBe("Done");
+  });
+
+  it("never restarts while Needs my approval stays ticked", async () => {
+    const { hub, o, restarts } = setup(null);
+    hub.tasks.set("t1", task({ name: "Restart hermes", needsApproval: true }));
+    for (let i = 0; i < 3; i++) await o.tick();
+    expect(restarts).toHaveLength(0);
+    hub.tasks.get("t1")!.needsApproval = false; // Joe approves: no second approval round
+    await o.tick();
+    expect(restarts.map((r) => r.service)).toEqual(["hermes"]);
+  });
+});

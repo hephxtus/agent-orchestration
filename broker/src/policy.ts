@@ -17,6 +17,12 @@ export interface AuthResult extends PolicyResult {
 export interface PolicyContext {
   approvalSecret?: string | undefined;
   restartEnabled?: boolean | undefined;
+  /**
+   * "approval" (default): a restart needs an HMAC approval token. "bearer": BROKER_TOKEN alone
+   * may restart allowlisted services (Joe's choice, 2026-12-12); the caller, the orchestrator,
+   * enforces Joe's approval of the restart task before it asks. Still needs RESTART_ENABLED.
+   */
+  restartAuth?: "approval" | "bearer" | undefined;
   nowSec?: number | undefined;
 }
 
@@ -48,6 +54,11 @@ export function authorizeToolCall(call: unknown, ctx: PolicyContext = {}): AuthR
   if (action !== "restart") {
     if (token !== undefined) return deny("unexpected_field");
     return { decision: "allow", reason_code: "read_only_ok", call: { action, service } };
+  }
+  if (ctx.restartAuth === "bearer") {
+    if (!ctx.restartEnabled) return deny("restart_disabled");
+    if (token !== undefined) return deny("unexpected_field");
+    return { decision: "allow", reason_code: "restart_bearer", call: { action, service } };
   }
   if (typeof token !== "string") return deny("approval_required");
   if (!ctx.restartEnabled) return deny("restart_disabled");

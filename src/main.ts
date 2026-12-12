@@ -7,6 +7,7 @@ import { makeDecideClient } from "./decide.ts";
 import { makeHermesRefiner } from "./refine.ts";
 import { makeHermesNoticer } from "./notice.ts";
 import { makeRouteServer } from "./server.ts";
+import { makeBrokerClient } from "./broker.ts";
 
 // Usage: tsx --env-file=.env src/main.ts [--once] [--dry-run]
 const once = process.argv.includes("--once");
@@ -20,6 +21,9 @@ const orchestrator = new Orchestrator({
   store: new StateStore(config.stateFile),
   wake: { env: process.env, fetch },
   jev: config.openRouterApiKey ? makeDecideClient({ apiKey: config.openRouterApiKey, model: config.jevModel }) : null,
+  broker: process.env.BROKER_URL && process.env.BROKER_TOKEN
+    ? makeBrokerClient({ url: process.env.BROKER_URL, token: process.env.BROKER_TOKEN })
+    : null,
   refiner: config.agentWake[config.refinerAgent]?.adapter === "a2a"
     ? makeHermesRefiner(config.agentWake[config.refinerAgent]!, process.env)
     : null,

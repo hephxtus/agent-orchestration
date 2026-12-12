@@ -28,6 +28,8 @@ export interface Config {
   stateFile: string;
   discordWebhookUrl: string | null;
   openRouterApiKey: string | null;
+  /** Only set when Joe chooses to let the orchestrator mint restart tokens after his Notion approval. */
+  brokerApprovalSecret?: string | null;
   jevModel: string;
   jevMinConfidence: number;
   maxRefinements: number;
@@ -71,6 +73,7 @@ export function loadConfig(opts: { dryRun?: boolean } = {}): Config {
     stateFile: process.env.STATE_FILE ?? resolve("data", "state.json"),
     discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL || null,
     openRouterApiKey: process.env.OPENROUTER_API_KEY || null,
+    brokerApprovalSecret: process.env.BROKER_APPROVAL_SECRET || null,
     jevModel: process.env.JEV_MODEL ?? "typesafe/jev-1.14",
     jevMinConfidence: Number(process.env.JEV_MIN_CONFIDENCE ?? "0.6"),
     maxRefinements: int("MAX_REFINEMENTS", 3),

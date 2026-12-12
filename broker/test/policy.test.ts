@@ -84,3 +84,18 @@ describe("checkTask", () => {
     for (const i of bad) expect(checkTask(i).decision).toBe("deny");
   });
 });
+
+describe("bearer restart mode (RESTART_AUTH=bearer)", () => {
+  const bearer = { restartEnabled: true, restartAuth: "bearer" as const };
+  it("allows an allowlisted restart with no approval token", () => {
+    expect(authorizeToolCall({ action: "restart", service: "pi" }, bearer).decision).toBe("allow");
+  });
+  it("still needs RESTART_ENABLED and the allowlist", () => {
+    expect(authorizeToolCall({ action: "restart", service: "pi" }, { restartAuth: "bearer" }).decision).toBe("deny");
+    expect(authorizeToolCall({ action: "restart", service: "docker-proxy" }, bearer).decision).toBe("deny");
+    expect(authorizeToolCall({ action: "restart", service: "pi", extra: 1 }, bearer).decision).toBe("deny");
+  });
+  it("is off unless asked for: the default still needs a token", () => {
+    expect(authorizeToolCall({ action: "restart", service: "pi" }, { restartEnabled: true, approvalSecret: "s" }).decision).toBe("deny");
+  });
+});

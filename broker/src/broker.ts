@@ -12,6 +12,7 @@ export interface BrokerDeps {
   docker: Pick<DockerClient, "inspect" | "restart">;
   approvalSecret?: string | undefined;
   restartEnabled?: boolean;
+  restartAuth?: "approval" | "bearer";
   nowSec?: () => number;
   sleep?: (ms: number) => Promise<void>;
   healthChecks?: number;
@@ -27,6 +28,7 @@ export class Broker {
     const ctx: PolicyContext = {
       approvalSecret: this.deps.approvalSecret,
       restartEnabled: this.deps.restartEnabled === true,
+      restartAuth: this.deps.restartAuth,
       nowSec: this.deps.nowSec?.(),
     };
     const auth = authorizeToolCall(call, ctx); // always first, before any docker call
