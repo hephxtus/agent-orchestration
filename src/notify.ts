@@ -17,6 +17,8 @@ export interface NotifierOptions {
   hermesWebhookSecret?: string | null;
   fetch?: typeof fetch;
   now?: () => number;
+  /** Keep undelivered messages across restarts (the orchestrator may restart itself). */
+  persist?: { load(): { message: string; since: number }[]; save(items: { message: string; since: number }[]): void };
 }
 
 export function signHermesWebhook(secret: string, ts: number, body: string): string {
@@ -63,7 +65,8 @@ export function makeNotifier(opts: NotifierOptions | string | null, legacyFetch?
   }
 
   // Undelivered messages, retried each tick for up to an hour (Hermes may be restarting).
-  const outbox: { message: string; since: number }[] = [];
+  const outbox: { message: string; since: number }[] = o.persist?.load() ?? [];
+  const keep = () => o.persist?.save([...outbox]);
 
   async function deliver(message: string): Promise<boolean> {
     if (await viaHermes(message)) return true;
@@ -76,7 +79,10 @@ export function makeNotifier(opts: NotifierOptions | string | null, legacyFetch?
     async send(message: string) {
       console.log(`[notify] ${message}`);
       if (!o.hermesNotifyUrl && !o.discordWebhookUrl) return;
-      if (!(await deliver(message))) outbox.push({ message, since: now() });
+      if (!(await deliver(message))) {
+        outbox.push({ message, since: now() });
+        keep();
+      }
     },
     async flush() {
       const pending = outbox.splice(0);
@@ -87,6 +93,7 @@ export function makeNotifier(opts: NotifierOptions | string | null, legacyFetch?
         }
         if (!(await deliver(item.message))) outbox.push(item);
       }
+      if (pending.length) keep();
     },
   };
 }

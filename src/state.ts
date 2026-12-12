@@ -31,9 +31,11 @@ export interface State {
   usedApprovals: Record<string, string>;
   /** taskId -> when Joe was reminded about a pending approval */
   approvalReminded: Record<string, string>;
+  /** notices not yet delivered to Joe (kept across restarts) */
+  outbox: { message: string; since: number }[];
 }
 
-const EMPTY: State = { lastPoll: null, woken: {}, handled: {}, exclude: {}, approvalNotified: {}, refinements: {}, riskFlagged: {}, splits: {}, hints: {}, a2a: {}, flagged: {}, unhealthy: {}, usedApprovals: {}, approvalReminded: {} };
+const EMPTY: State = { lastPoll: null, woken: {}, handled: {}, exclude: {}, approvalNotified: {}, refinements: {}, riskFlagged: {}, splits: {}, hints: {}, a2a: {}, flagged: {}, unhealthy: {}, usedApprovals: {}, approvalReminded: {}, outbox: [] };
 
 export class StateStore {
   state: State;

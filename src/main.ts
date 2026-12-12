@@ -15,6 +15,7 @@ const once = process.argv.includes("--once");
 const dryRun = process.argv.includes("--dry-run");
 
 const config = loadConfig({ dryRun });
+const store = new StateStore(config.stateFile);
 const orchestrator = new Orchestrator({
   hub: new AgentHub(config.notionToken, { tasks: config.tasksDataSourceId, agents: config.agentsDataSourceId, log: config.logDataSourceId }),
   config,
@@ -22,8 +23,9 @@ const orchestrator = new Orchestrator({
     discordWebhookUrl: config.discordWebhookUrl,
     hermesNotifyUrl: process.env.HERMES_NOTIFY_URL || null,
     hermesWebhookSecret: process.env.HERMES_WEBHOOK_SECRET || null,
+    persist: { load: () => store.state.outbox ?? [], save: (items) => { store.state.outbox = items; store.save(); } },
   }),
-  store: new StateStore(config.stateFile),
+  store,
   wake: { env: process.env, fetch },
   jev: config.openRouterApiKey ? makeDecideClient({ apiKey: config.openRouterApiKey, model: config.jevModel }) : null,
   discord: process.env.DISCORD_BOT_TOKEN && process.env.DISCORD_ALLOWED_USERS

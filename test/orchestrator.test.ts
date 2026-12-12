@@ -507,7 +507,7 @@ describe("restart tasks", () => {
     const o = new Orchestrator({
       hub, store: new MemoryStateStore(), notifier: { send: async (m) => void sent.push(m) },
       config: config({ brokerApprovalSecret: secret, agentWake: { "My pi agent": { adapter: "a2a", url: "http://pi:8650/" } } }),
-      wake: { env: {}, fetch }, jev: null, refiner: null, broker,
+      wake: { env: {}, fetch }, jev: null, refiner: null, broker, healthRecheckMs: 0,
     });
     return { hub, o, sent, restarts };
   }
@@ -653,5 +653,26 @@ describe("approval reminders", () => {
     await o.tick();
     await o.tick();
     expect(sent.filter((m) => m.startsWith("Still waiting for your approval: restart hermes, pi, orchestrator (#81)"))).toHaveLength(1);
+  });
+});
+
+describe("restart health re-check", () => {
+  it("waits for a slow container to become healthy instead of calling it failed", async () => {
+    const hub = new FakeHub([]);
+    let checks = 0;
+    const o = new Orchestrator({
+      hub, store: new MemoryStateStore(), notifier: { send: async () => {} },
+      config: config(), wake: { env: {}, fetch }, jev: null, refiner: null, healthRecheckMs: 0,
+      broker: {
+        health: async () => (++checks >= 3 ? { ok: true, info: { running: true, health: "healthy" } } : { ok: true, info: { running: true, health: "starting" } }),
+        restart: async () => ({ ok: false, reason_code: "unhealthy_after_restart", info: { running: true, health: "starting" } }),
+      },
+    });
+    hub.tasks.set("t1", task({ id: "t1", taskId: 9, name: "Restart hermes" }));
+    await o.tick();
+    hub.tasks.get("t1")!.needsApproval = false;
+    await o.tick();
+    expect(hub.tasks.get("t1")!.status).toBe("Done");
+    expect(hub.tasks.get("t1")!.result).toContain("hermes: restarted, healthy");
   });
 });

@@ -28,6 +28,8 @@ export interface Deps {
   /** Hermes, told (no reply needed) when a task reaches Done or Needs input. null = no notice. */
   notice?: Noticer | null;
   now?: () => Date;
+  /** Delay between health re-checks after a restart (tests use 0). */
+  healthRecheckMs?: number;
   /** Docker broker client (health, approved restarts). null = no broker. */
   broker?: BrokerClient | null;
   /** Reads a Discord message with the bot token, to verify Joe's approvals. null = no Discord approvals. */
@@ -430,7 +432,14 @@ export class Orchestrator {
         await broker.restart(service, token);
         return;
       }
-      const r = await broker.restart(service, token);
+      let r = await broker.restart(service, token);
+      // The broker gives up after a few quick checks; Hermes takes ~60s to report healthy.
+      // If it restarted but isn't healthy yet, keep checking for up to 2 more minutes.
+      for (let i = 0; i < 12 && !isHealthy(r) && (r.reason_code === "unhealthy_after_restart" || r.ok); i++) {
+        await new Promise((res) => setTimeout(res, this.d.healthRecheckMs ?? 10_000));
+        const h = await broker.health(service);
+        if (isHealthy(h)) r = h;
+      }
       const ok = isHealthy(r);
       allOk &&= ok;
       if (ok) delete s.unhealthy[service];
