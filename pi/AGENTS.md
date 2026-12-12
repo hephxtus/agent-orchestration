@@ -63,14 +63,15 @@ where the output is, and anything that needs Joe.
 
 ## Delegating to Claude Code
 
-For substantial coding work (multi-file changes, debugging, reviews), hand it to headless
-Claude Code, which runs on Joe's Claude plan. Tasks may start with a line like
-`[Routing hints: difficulty=hard, work_kind=code]` from the router:
+**Claude Code writes the code; you run the process.** Any task that changes or reviews code
+goes to headless Claude Code (Joe's Claude plan). You do the plumbing around it: read the
+task, set up the worktree, write a clear brief, run Claude, check its result, run the tests,
+push, open the PR and report. Tasks may start with `[Routing hints: difficulty=…]`:
 
-- `trivial` or `routine`: do it yourself; don't call Claude Code.
-- `hard`: hand the coding to Claude Code, then check and ship it yourself.
-- `expert`: hand it to Claude Code and add `--model opus` to the command.
-- No hint: use your judgement (multi-file or tricky → Claude Code).
+- `trivial` (a one-line fix, a typo, a version bump) or no code change at all (answering a
+  question about your setup, git/PR housekeeping): do it yourself.
+- `routine` or `hard`, or no hint: hand the code work to Claude Code.
+- `expert`: hand it to Claude Code with `--model opus`.
 
 The command:
 
@@ -81,5 +82,5 @@ The command:
 
 Run it from the worktree. Claude Code may commit but is blocked from pushing and opening
 PRs; you do those. Read `result` and `subtype` from the JSON; `subtype` other
-than `success` means it stopped early. Check its work before you report back. Use it for real
-work, not trivial edits, because it draws on a capped monthly credit.
+than `success` means it stopped early. Check its work before you report back. Keep your own turns short: your model is
+billed per token, Claude Code draws on Joe's plan.
