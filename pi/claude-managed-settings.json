@@ -7,10 +7,12 @@
       "Edit(**/.env)",
       "Edit(**/.env.local)",
       "Edit(**/.env.production)",
-      "Bash(git push origin main*)",
-      "Bash(git push origin master*)",
-      "Bash(git push --force*)",
-      "Bash(git push -f*)"
+      "Bash(git push*)",
+      "Bash(git checkout main*)",
+      "Bash(git switch main*)",
+      "Bash(git worktree remove*)",
+      "Bash(gh pr create*)",
+      "Bash(gh pr merge*)"
     ]
   }
 }
