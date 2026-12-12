@@ -1,0 +1,120 @@
+# Agent stack on Olympus. Shared file: each service owns its own block.
+# Secrets come from the repo .env (Compose reads it for ${VAR} interpolation); only the
+# variables a service needs are passed to it. Never put secret values in this file.
+#
+# Hermes (orchestrator), reachable from other services on the compose network at:
+#   http://hermes:8642   API server (OpenAI-compatible /v1/*, Bearer HERMES_API_SERVER_KEY)
+#   http://hermes:8644   webhooks   (POST /webhooks/<route>, HMAC with HERMES_WEBHOOK_SECRET)
+#   http://hermes:9900   A2A        (/.well-known/agent-card.json, Bearer HERMES_A2A_TOKEN)
+# From the host the same ports are on 127.0.0.1 only.
+name: agent-orchestration
+
+services:
+  # Copies hermes/config.yaml into the data volume before Hermes starts, so the repo
+  # file stays the source of truth. Leaves .env, sessions and memories alone.
+  hermes-seed:
+    image: busybox:1.37
+    volumes:
+      - ./hermes/config.yaml:/seed/config.yaml:ro
+      - ./hermes/SOUL.md:/seed/SOUL.md:ro
+      - hermes-data:/opt/data
+    command: ["sh", "-c", "for f in config.yaml SOUL.md; do cp /seed/$$f /opt/data/$$f && chown 10000:10000 /opt/data/$$f && chmod 640 /opt/data/$$f; done"]
+    restart: "no"
+
+  hermes:
+    image: nousresearch/hermes-agent:latest
+    container_name: agent-hermes
+    restart: unless-stopped
+    command: ["gateway", "run"]
+    depends_on:
+      hermes-seed:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8642:8642"
+      - "127.0.0.1:8644:8644"
+      - "127.0.0.1:9900:9900"
+    environment:
+      # Model provider
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?set OPENROUTER_API_KEY in .env}
+      # API server (orchestrator code talks to Hermes here)
+      API_SERVER_KEY: ${HERMES_API_SERVER_KEY:?set HERMES_API_SERVER_KEY in .env}
+      API_SERVER_HOST: "0.0.0.0"
+      API_SERVER_PORT: "8642"
+      # Webhook adapter
+      WEBHOOK_ENABLED: "true"
+      WEBHOOK_PORT: "8644"
+      WEBHOOK_SECRET: ${HERMES_WEBHOOK_SECRET:?set HERMES_WEBHOOK_SECRET in .env}
+      # A2A server (and a2a_* client tools for delegating to pi)
+      A2A_PORT: "9900"
+      A2A_HOST: "0.0.0.0"
+      # Per-peer tokens: callers authenticate as "orchestrator" (our TS router).
+      A2A_PEER_TOKENS: orchestrator:${HERMES_A2A_TOKEN:?set HERMES_A2A_TOKEN in .env}
+      A2A_TRUSTED_PEERS: "orchestrator"
+      A2A_AGENT_NAME: "hermes"
+      A2A_PUBLIC_URL: "http://hermes:9900"
+      # Notion Agent Hub (used by the notion MCP server). Empty until Joe adds it.
+      NOTION_TOKEN: ${NOTION_TOKEN:-}
+      # Joe's phone channel: a Discord bot. Empty until Joe adds them.
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      DISCORD_ALLOWED_USERS: ${DISCORD_ALLOWED_USERS:-}
+      DISCORD_HOME_CHANNEL: ${DISCORD_HOME_CHANNEL:-}
+      # Token Hermes uses to call the pi worker over A2A (see a2a_agents in config.yaml).
+      PI_A2A_TOKEN: ${PI_A2A_TOKEN:?set PI_A2A_TOKEN in .env}
+      TZ: "Pacific/Auckland"
+    volumes:
+      - hermes-data:/opt/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8642/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+
+  # pi coding worker (pi/): A2A + webhook adapter that runs `pi`, which can delegate to
+  # headless Claude Code on Joe's plan. On the compose network: http://pi:8650
+  #   POST /         A2A JSON-RPC (SendMessage), Bearer PI_A2A_TOKEN
+  #   POST /webhook  {"task": "..."}, Bearer PI_A2A_TOKEN or HMAC with PI_WEBHOOK_SECRET
+  pi:
+    build:
+      context: ./pi
+    image: agent-orchestration/pi:local
+    container_name: agent-pi
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8650:8650"
+    environment:
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?set OPENROUTER_API_KEY in .env}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?set CLAUDE_CODE_OAUTH_TOKEN in .env}
+      PI_A2A_TOKEN: ${PI_A2A_TOKEN:?set PI_A2A_TOKEN in .env}
+      PI_WEBHOOK_SECRET: ${PI_WEBHOOK_SECRET:-}
+      PI_MODEL: "openrouter/anthropic/claude-haiku-5.5"
+      PI_TIMEOUT_SEC: "1800"
+      TZ: "Pacific/Auckland"
+    volumes:
+      - pi-workspace:/workspace
+
+  # Our TypeScript orchestrator (src/): polls Notion Tasks, routes, wakes agents, closes
+  # the feedback loop. Wakes Hermes over A2A as peer "orchestrator". No ports exposed.
+  orchestrator:
+    build: .
+    container_name: agent-orchestrator
+    restart: unless-stopped
+    environment:
+      NOTION_TOKEN: ${NOTION_TOKEN:?set NOTION_TOKEN in .env}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}     # optional LLM tiebreak in the router
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}  # headless claude -p worker
+      HERMES_A2A_TOKEN: ${HERMES_A2A_TOKEN:-}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      POLL_INTERVAL_SEC: "45"
+      HOP_LIMIT: "5"
+      MAX_ATTEMPTS: "2"
+      STATE_FILE: /data/state.json
+      TZ: "Pacific/Auckland"
+    volumes:
+      - ./agents.config.json:/app/agents.config.json:ro
+      - orchestrator-data:/data
+
+volumes:
+  hermes-data:
+  orchestrator-data:
+  pi-workspace:

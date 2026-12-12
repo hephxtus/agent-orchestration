@@ -24,6 +24,29 @@
 **Needed before it runs live:** `NOTION_TOKEN` (a Notion internal integration with access
 to Agent Hub), optionally `DISCORD_WEBHOOK_URL`, and wake entries for Hermes / pi.
 
+**Hermes in Docker (`hermes/`, `hermes` service), running and tested 2026-12-12:**
+
+- Image `nousresearch/hermes-agent`, model `anthropic/claude-haiku-5.5` via OpenRouter.
+  `hermes/config.yaml` and `hermes/SOUL.md` (its orchestrator role and Joe's rules) are
+  copied into the `hermes-data` volume by `hermes-seed` on every `up`; edit them in the repo.
+- On the compose network: API `http://hermes:8642` (Bearer `HERMES_API_SERVER_KEY`),
+  webhooks `:8644` (HMAC `HERMES_WEBHOOK_SECRET`), A2A `:9900` (peer "orchestrator",
+  Bearer `HERMES_A2A_TOKEN`). Host ports bound to 127.0.0.1 only.
+- Notion MCP (`@notionhq/notion-mcp-server`, `NOTION_TOKEN`) and the Discord gateway
+  (`DISCORD_BOT_TOKEN`, `DISCORD_ALLOWED_USERS`, `DISCORD_HOME_CHANNEL`) are configured but
+  wait on Joe's tokens. No Claude Code in Hermes by Joe's decision.
+- Delegates to pi via its `a2a_call` tool (peer `pi` in config.yaml). Tested.
+
+**pi worker (`pi/`, `pi` service), running and tested 2026-12-12:**
+
+- `@earendil-works/pi-coding-agent` 1.10.0 on Node 24, model OpenRouter
+  `anthropic/claude-haiku-5.5`, plus the Claude Code CLI using `CLAUDE_CODE_OAUTH_TOKEN`
+  (pi's `AGENTS.md` tells it when to hand work to `claude -p`). Tested.
+- `pi/adapter/server.ts`: `http://pi:8650`, A2A JSON-RPC `SendMessage` at `/` and
+  `POST /webhook {"task"}` (Bearer `PI_A2A_TOKEN`, or HMAC `PI_WEBHOOK_SECRET`). One run at
+  a time; `NEEDS INPUT:` replies map to input-required.
+- Generate the shared secrets with `scripts/new-agent-secrets.ps1` (never prints them).
+
 ## In Notion: Agent Hub
 
 Page: https://app.notion.com/p/434f1b97e24b815eb260f653752054c0

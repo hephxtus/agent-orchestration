@@ -1,0 +1,36 @@
+# Hermes config for the Docker orchestrator. Copied into the hermes-data volume on every
+# `docker compose up` by the hermes-seed service, so this file is the source of truth.
+# Secrets never go here: they come from the repo .env via compose `environment:`.
+
+model:
+  provider: "openrouter"
+  default: "anthropic/claude-haiku-5.5"   # cheap, good tool use; change freely
+  base_url: "https://openrouter.ai/api/v1"
+
+terminal:
+  backend: "local"
+  cwd: "/opt/data/workspace"
+
+# Remote A2A agents Hermes may delegate to (a2a_call / a2a_list tools).
+a2a_agents:
+  pi:
+    url: "http://pi:8650"
+    auth: { type: bearer, token: "${PI_A2A_TOKEN}" }
+    timeout: 1800
+    capabilities: [coding, claude-code]
+
+# Notion Agent Hub access. NOTION_TOKEN comes from the repo .env (an internal integration
+# token with the Agent Hub page shared to it).
+mcp_servers:
+  notion:
+    command: npx
+    args: ["-y", "@notionhq/notion-mcp-server@2.6.2"]
+    env:
+      NOTION_TOKEN: "${NOTION_TOKEN}"
+
+# Tools per surface. `a2a` is off by default; it gives Hermes a2a_call/a2a_list to reach pi.
+platform_toolsets:
+  api_server: [a2a, code_execution, connections, cronjob, delegation, file, memory, session_search, skills, terminal, todo, web]
+  discord: [a2a, clarify, code_execution, connections, cronjob, delegation, file, memory, session_search, skills, terminal, todo, vision, web]
+  a2a: [a2a, hermes-a2a, clarify, code_execution, connections, cronjob, delegation, file, memory, session_search, skills, terminal, todo, web]
+  webhook: [a2a, clarify, vision, web]
