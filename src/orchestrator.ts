@@ -7,6 +7,7 @@ import { decide, type Action } from "./loop.ts";
 import { classify } from "./classify.ts";
 import type { DecideClient } from "./decide.ts";
 import type { Refiner } from "./refine.ts";
+import { isNoticeStatus, type Noticer, type NoticeStatus } from "./notice.ts";
 import { wakeAgent, pollA2ATask, type WakeDeps } from "./wake.ts";
 
 export type Hub = Pick<AgentHub, "agents" | "openTasks" | "getTask" | "updateTask" | "writeResult" | "createChildTask" | "log"> &
@@ -22,6 +23,8 @@ export interface Deps {
   jev: DecideClient | null;
   /** Hermes, asked to refine or split tasks Jev can't route. null = ask Joe instead. */
   refiner: Refiner | null;
+  /** Hermes, told (no reply needed) when a task reaches Done or Needs input. null = no notice. */
+  notice?: Noticer | null;
   now?: () => Date;
 }
 
@@ -135,6 +138,7 @@ export class Orchestrator {
         s.handled[task.id] = { action: `status:${action.status}`, at };
         await this.propagate(task, action.status);
         if (action.notify) await notifier.send(this.statusMessage(task, action.status));
+        await this.noticeHermes(task, action.status, task.outcome ?? "");
         return;
 
       case "retry": {
@@ -370,10 +374,18 @@ export class Orchestrator {
       this.d.store.state.handled[parentId] = { action: `settled-by-split`, at: this.now().toISOString() };
       const parent = await this.d.hub.getTask(parentId);
       await this.d.notifier.send(`All ${siblings.length} sub-tasks of ${label(parent)} finished: ${parentStatus === "Done" ? "all done" : "some need you"}. ${parent.url}`);
+      await this.noticeHermes(parent, parentStatus, parent.outcome ?? "");
       return;
     }
     await this.d.hub.updateTask(parentId, { status });
     this.d.store.state.handled[parentId] = { action: `settled-by:${task.id}`, at: this.now().toISOString() };
+    if (isNoticeStatus(status)) await this.noticeHermes(await this.d.hub.getTask(parentId), status, task.outcome ?? "");
+  }
+
+  /** Tells Hermes about a Done or Needs input task. Best effort: a failed notice is logged, never fails the task. */
+  private async noticeHermes(task: Task, status: TaskStatus, outcome: string): Promise<void> {
+    if (!this.d.notice || !isNoticeStatus(status)) return;
+    await this.d.notice.send(task, status as NoticeStatus, outcome).catch((err) => console.error(`[orchestrator] Hermes notice for ${label(task)} failed:`, String(err)));
   }
 
   private statusMessage(task: Task, status: TaskStatus): string {

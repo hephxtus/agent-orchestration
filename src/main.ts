@@ -5,6 +5,7 @@ import { StateStore } from "./state.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { makeDecideClient } from "./decide.ts";
 import { makeHermesRefiner } from "./refine.ts";
+import { makeHermesNoticer } from "./notice.ts";
 import { makeRouteServer } from "./server.ts";
 
 // Usage: tsx --env-file=.env src/main.ts [--once] [--dry-run]
@@ -21,6 +22,9 @@ const orchestrator = new Orchestrator({
   jev: config.openRouterApiKey ? makeDecideClient({ apiKey: config.openRouterApiKey, model: config.jevModel }) : null,
   refiner: config.agentWake[config.refinerAgent]?.adapter === "a2a"
     ? makeHermesRefiner(config.agentWake[config.refinerAgent]!, process.env)
+    : null,
+  notice: config.agentWake[config.refinerAgent]?.adapter === "a2a" && !dryRun
+    ? makeHermesNoticer(config.agentWake[config.refinerAgent]!, process.env)
     : null,
 });
 if (!config.openRouterApiKey) console.warn("[orchestrator] OPENROUTER_API_KEY not set: routing with the keyword scorer only");

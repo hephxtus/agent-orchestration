@@ -4,6 +4,7 @@ import { MemoryStateStore } from "../src/state.ts";
 import type { Config } from "../src/config.ts";
 import type { Task, Agent } from "../src/types.ts";
 import { agent, task } from "./fixtures.ts";
+import { makeHermesNoticer, noticeText, type NoticeStatus } from "../src/notice.ts";
 
 class FakeHub implements Hub {
   tasks = new Map<string, Task>();
@@ -52,13 +53,15 @@ function setup(answer: string, code = 0) {
   const hub = new FakeHub([claude, dot]);
   const sent: string[] = [];
   const prompts: string[] = [];
+  const notices: { id: string; status: NoticeStatus; outcome: string }[] = [];
   const o = new Orchestrator({
     hub, config: config(), store: new MemoryStateStore(),
     notifier: { send: async (m) => void sent.push(m) },
+    notice: { send: async (t, status, outcome) => void notices.push({ id: t.id, status, outcome }) },
     jev: null, refiner: null,
     wake: { env: {}, fetch: fetch, runClaude: async (p) => (prompts.push(p), { code, stdout: JSON.stringify({ result: answer }), stderr: "" }) },
   });
-  return { hub, o, sent, prompts };
+  return { hub, o, sent, prompts, notices };
 }
 
 describe("orchestrator end to end (fake Notion)", () => {
@@ -150,13 +153,15 @@ function jevSetup(j: DecideClient, refiner: Refiner | null) {
   const dot = agent({ id: "dot", name: "ChatGPT Dot", goodAt: "writing" });
   const hub = new FakeHub([claude, dot]);
   const sent: string[] = [];
+  const notices: { id: string; status: NoticeStatus; outcome: string }[] = [];
   const o = new Orchestrator({
     hub, config: config(), store: new MemoryStateStore(),
     notifier: { send: async (m) => void sent.push(m) },
+    notice: { send: async (t, status, outcome) => void notices.push({ id: t.id, status, outcome }) },
     wake: { env: {}, fetch, runClaude: async () => ({ code: 0, stdout: JSON.stringify({ result: "ok\nOUTCOME: Done" }), stderr: "" }) },
     jev: j, refiner,
   });
-  return { hub, o, sent };
+  return { hub, o, sent, notices };
 }
 
 function refinerReturning(...replies: Refinement[]): Refiner & { calls: number } {
@@ -246,6 +251,117 @@ describe("orchestrator with Jev", () => {
     hub.tasks.set("t1", task({ name: "vague" }));
     await o.tick();
     expect(hub.tasks.get("t1")!.status).toBe("Needs input");
+  });
+});
+
+describe("Hermes notices on Done and Needs input", () => {
+  it("tells Hermes once when a task reaches Done, and not again on later ticks", async () => {
+    const { hub, o, notices } = setup("Summary written.\nOUTCOME: Done");
+    hub.tasks.set("t1", task({ name: "Write a summary of the coding research" }));
+    await o.tick();
+    await o.tick();
+    await o.tick();
+    expect(hub.tasks.get("t1")!.status).toBe("Done");
+    expect(notices).toEqual([{ id: "t1", status: "Done", outcome: "Done" }]);
+  });
+
+  it("tells Hermes when a task reaches Needs input", async () => {
+    const { hub, o, notices } = setup("Which broadband plan, fibre or VDSL?\nOUTCOME: Needs input");
+    hub.tasks.set("t1", task({ name: "Write a summary of the coding research" }));
+    await o.tick();
+    await o.tick();
+    await o.tick();
+    expect(hub.tasks.get("t1")!.status).toBe("Needs input");
+    expect(notices).toEqual([{ id: "t1", status: "Needs input", outcome: "Needs input" }]);
+  });
+
+  it("doesn't tell Hermes about Failed or Blocked tasks", async () => {
+    const { hub, o, notices } = setup("x\nOUTCOME: Failed");
+    hub.tasks.set("t1", task({ name: "Write a summary of the coding research" }));
+    await o.tick();
+    await o.tick();
+    await o.tick();
+    expect(notices).toEqual([]);
+  });
+
+  it("tells Hermes about the parent when a child's Done settles it", async () => {
+    const { hub, o, notices } = setup("x\nOUTCOME: Failed");
+    hub.tasks.set("t1", task({ name: "Write a summary of the coding research" }));
+    await o.tick();
+    await o.tick();
+    await o.tick();
+    const parent = hub.tasks.get("t1")!;
+    const child = hub.tasks.get(parent.subTaskIds[0]!)!;
+    child.outcome = "Done";
+    await o.tick();
+    expect(parent.status).toBe("Done");
+    expect(notices.map((n) => n.id).sort()).toEqual([child.id, parent.id].sort());
+  });
+
+  it("tells Hermes when a split parent settles, but not while sub-tasks are still open", async () => {
+    const j = jevWith((state) => (state.task.startsWith("Part") ? confident() : confident({ decompose: { type: "noul", noul: 0.9 } })));
+    const refiner = refinerReturning({ kind: "split", subtasks: [{ name: "Part A", successCriteria: "" }, { name: "Part B", successCriteria: "" }] });
+    const { hub, o, notices } = jevSetup(j, refiner);
+    hub.tasks.set("t1", task({ name: "Build A and also B" }));
+    await o.tick(); // split
+    const parent = hub.tasks.get("t1")!;
+    await o.tick(); // first child Done, parent still open
+    expect(notices.map((n) => n.id)).not.toContain(parent.id);
+    await o.tick(); // second child Done, parent settles
+    expect(parent.status).toBe("Done");
+    expect(notices.filter((n) => n.id === parent.id)).toEqual([{ id: parent.id, status: "Done", outcome: "" }]);
+  });
+
+  it("a failing notice is logged and doesn't stop the task from closing", async () => {
+    const hub = new FakeHub([agent({ id: "cc", name: "Claude Code (headless)", wakeMethod: null, typicalResponse: "Minutes", dataAllowed: "Anything", goodAt: "coding" })]);
+    const o = new Orchestrator({
+      hub, config: config(), store: new MemoryStateStore(),
+      notifier: { send: async () => {} },
+      notice: { send: async () => { throw new Error("Hermes down"); } },
+      jev: null, refiner: null,
+      wake: { env: {}, fetch: fetch, runClaude: async () => ({ code: 0, stdout: JSON.stringify({ result: "ok\nOUTCOME: Done" }), stderr: "" }) },
+    });
+    hub.tasks.set("t1", task({ name: "Write a summary of the coding research" }));
+    await o.tick();
+    await o.tick();
+    expect(hub.tasks.get("t1")!.status).toBe("Done");
+  });
+});
+
+describe("Hermes notice text and A2A call", () => {
+  const t = task({ taskId: 34, name: "Write a summary", url: "https://notion.so/t1", result: "R".repeat(3000) });
+
+  it("has the label, Outcome, truncated Result, URL and says no reply is needed", () => {
+    const text = noticeText(t, "Done", "Done");
+    expect(text).toContain('#34 "Write a summary" reached Status Done.');
+    expect(text).toContain("Outcome: Done");
+    expect(text).toContain("Task page: https://notion.so/t1");
+    expect(text).toContain("no reply is needed");
+    expect(text).not.toContain("R".repeat(1201));
+    expect(text).toContain("R".repeat(1200));
+  });
+
+  it("sends one non-blocking SendMessage marked as a notice to the Hermes URL", async () => {
+    const calls: any[] = [];
+    const fakeFetch = (async (url: string, init: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init.body)), headers: init.headers });
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), { status: 200 });
+    }) as typeof fetch;
+    const noticer = makeHermesNoticer({ adapter: "a2a", url: "https://hermes.example/a2a", tokenEnv: "HERMES_TOKEN" } as any, { HERMES_TOKEN: "test-token" }, fakeFetch);
+    await noticer.send(t, "Needs input", "Needs input");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("https://hermes.example/a2a");
+    expect(calls[0].body.method).toBe("SendMessage");
+    expect(calls[0].body.params.configuration.blocking).toBe(false);
+    expect(calls[0].body.params.message.metadata).toMatchObject({ purpose: "notice", replyNeeded: false });
+    expect(calls[0].body.params.message.parts[0].text).toContain("reached Status Needs input");
+    expect(calls[0].headers.Authorization).toBe("Bearer test-token");
+  });
+
+  it("throws when Hermes returns an error, so the caller can log it", async () => {
+    const fakeFetch = (async () => new Response(JSON.stringify({ error: { message: "nope" } }), { status: 500 })) as typeof fetch;
+    const noticer = makeHermesNoticer({ adapter: "a2a", url: "https://hermes.example/a2a" } as any, {}, fakeFetch);
+    await expect(noticer.send(t, "Done", "Done")).rejects.toThrow("Hermes notice failed: nope");
   });
 });
 
