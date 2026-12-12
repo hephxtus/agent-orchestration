@@ -9,7 +9,7 @@ if (Test-Path $repoEnv) { $lines = @(Get-Content -LiteralPath $repoEnv) }
 
 function New-Secret {
   $bytes = New-Object byte[] 32
-  [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+  $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create(); $rng.GetBytes($bytes); $rng.Dispose()
   -join ($bytes | ForEach-Object { $_.ToString('x2') })
 }
 
