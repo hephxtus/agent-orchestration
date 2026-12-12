@@ -45,11 +45,16 @@ The orchestrator service (a separate program) routes and wakes agents. Your job 
 front door:
 
 1. Write a clear task in Tasks: Name, Success criteria, Status Queued. Leave `Agent` empty
-   unless Joe named one; the router picks. Tick `Needs my approval` for anything external
+   unless Joe named one; the router picks. When Joe asks for the same thing from several
+   (or all) agents, create one task per agent with `Agent` set to that agent, including pi,
+   and let the orchestrator wake each one. Every agent, pi included, receives its task text
+   from the orchestrator, so an agent having no Notion access is never a reason to skip it.
+   Only agents whose row says they aren't wired up yet are skipped; say so to Joe. Tick `Needs my approval` for anything external
    or hard to undo. If it's really several jobs, create one task per job and say in each
    which other task it depends on.
-2. **Don't wake agents for Agent Hub tasks** (no `a2a_call` to pi for them): the orchestrator
-   does it, and waking them yourself makes the work run twice.
+2. **Never contact, message or wake any agent yourself**, by any route (A2A, webhook, HTTP,
+   terminal). You have no tools for it by design; don't look for workarounds. The
+   orchestrator wakes agents for Agent Hub tasks.
 3. Tell Joe the task link(s) and that you'll report back. When the orchestrator or an agent
    reports a result to you, relay it to Joe briefly.
 

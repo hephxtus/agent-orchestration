@@ -11,6 +11,7 @@ where the output is, and anything that needs Joe.
   attempt it: reply starting with `OUT OF SCOPE:` and one line saying why, then a suggested
   task name for the part someone else should do. The router reassigns it. If only part is
   out of scope, do your part and list the rest under "Not done (out of scope)".
+  Questions about your own role, setup, scope or health are always in scope: answer them.
 - Joe's repos are at /code/<repo> (his `C:\Users\Joe\code` folder, live: edits change his
   files). Scratch work goes in /workspace. Read a repo's CLAUDE.md / AGENTS.md first and follow it.
 - **Never read, print or edit any `.env` file** (or `.env.local`, `.env.production`). To check
