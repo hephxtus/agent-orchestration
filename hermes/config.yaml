@@ -43,3 +43,18 @@ platform_toolsets:
   # Scheduled job runs: route work as tasks (Notion + route_task MCP); quick Hermes-scope jobs
   # (status summaries, short lookups) can use web.
   cron: [memory, todo, web]
+
+# Webhook routes (port 8644, HMAC generic V2 with WEBHOOK_SECRET).
+# notify: the orchestrator posts {"message": "..."} and Hermes delivers that text verbatim to
+# the Discord home channel (#hermes): no model call. mirror_to_session writes it into that
+# chat's transcript, so when Joe replies "approve #N" Hermes has the request in context.
+platforms:
+  webhook:
+    extra:
+      routes:
+        notify:
+          secret: "${WEBHOOK_SECRET}"
+          prompt: "{message}"
+          deliver: discord
+          deliver_only: true
+          mirror_to_session: true
