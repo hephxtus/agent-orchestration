@@ -48,6 +48,13 @@ to Agent Hub), optionally `DISCORD_WEBHOOK_URL`, and wake entries for Hermes / p
   `POST /webhook {"task"}` (Bearer `PI_A2A_TOKEN`, or HMAC `PI_WEBHOOK_SECRET`). One run at
   a time; `NEEDS INPUT:` replies map to input-required.
 - Generate the shared secrets with `scripts/new-agent-secrets.ps1` (never prints them).
+- Works in Joe's repos: `C:\Users\Joe\code` is mounted at `/code`, his `.gitconfig`
+  read-only. Every task gets a worktree at `/workspace/worktrees/<repo>/<topic>` on branch
+  `pi/<topic>`; pi pushes that branch and opens a PR with `GH_TOKEN` (Joe adds it), never
+  touches main, and removes worktrees whose PR is merged or closed. Claude Code inside pi
+  can't read `.env` files, push or open/merge PRs (`pi/claude-managed-settings.json`).
+  Note: Windows `git worktree list` shows pi's worktrees as prunable (container paths);
+  don't run `git worktree prune` on Windows while pi has work open.
 
 ## In Notion: Agent Hub
 
