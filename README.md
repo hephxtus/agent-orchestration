@@ -18,16 +18,10 @@ until the task is done or needs Joe.
   Hermes, OpenClaw (webhook / A2A); Claude Code cloud task (/fire API).
 - Joe talks to the orchestrator over Discord. "Jev" picks the agent.
 
-## Proposed v1 (not built yet)
+## Docs
 
-1. **Core loop** (Node 22 + TypeScript, runs on Olympus): poll Notion Tasks for changed
-   rows; react to new `Outcome` values.
-2. **Router**: hard filters from the Agents DB (data allowed, can reach), then rank by
-   good-at + latency; LLM fallback when unclear. Hop limit escalates to Joe.
-3. **Wake adapters**: one per wake method (webhook, A2A, /fire API, schedule-only = no-op).
-4. **Feedback loop**: check Result against Success criteria, then set Status, route the
-   next hop, retry (Attempts), or report to Joe.
-5. **Events**: start with polling; later a Cloudflare Worker for Notion webhooks so wakes
-   are instant.
+- [CLAUDE.md](CLAUDE.md): rules for coding agents in this repo
+- [docs/STATE.md](docs/STATE.md): current state
+- [docs/PLAN.md](docs/PLAN.md): plan and milestones
 
 Secrets live in `.env` (never committed).
