@@ -1,0 +1,57 @@
+# NOT deployed by this PR and NOT included from the main docker-compose.yml.
+# Run only by hand, after Joe has read broker/README.md:
+#   docker compose -f broker/docker-compose.broker.yml up -d
+# Hermes is deliberately not in this file and not on its network.
+name: agent-broker
+
+services:
+  # The ONLY service that mounts docker.sock (read-only mount, API filtered by env below).
+  # POST=0 means restart is blocked at the proxy too. To ever allow restart Joe must
+  # deliberately set POST=1 and ALLOW_RESTARTS=1 here AND RESTART_ENABLED=true on the broker.
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    restart: unless-stopped
+    environment:
+      CONTAINERS: "1"
+      POST: "0"
+      IMAGES: "0"
+      EXEC: "0"
+      VOLUMES: "0"
+      NETWORKS: "0"
+      BUILD: "0"
+      SECRETS: "0"
+      SERVICES: "0"
+      SWARM: "0"
+      AUTH: "0"
+      SYSTEM: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [broker-internal]
+    read_only: true
+    tmpfs: [/run]
+
+  broker:
+    build:
+      context: ..
+      dockerfile: broker/Dockerfile
+    image: agent-orchestration/broker:local
+    restart: unless-stopped
+    depends_on: [docker-proxy]
+    environment:
+      DOCKER_PROXY_URL: http://docker-proxy:2375
+      BROKER_HOST: "0.0.0.0"   # inside the internal network only
+      BROKER_PORT: "8670"
+      BROKER_TOKEN: ${BROKER_TOKEN:?set BROKER_TOKEN in .env}
+      BROKER_APPROVAL_SECRET: ${BROKER_APPROVAL_SECRET:-}
+      RESTART_ENABLED: "false"
+      CLASSIFIER_ENABLED: "false"
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}   # classifier reuses Jev's key; empty = deny
+    # No `ports:` on purpose: nothing is published to the host.
+    networks: [broker-internal]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  broker-internal:
+    internal: true
