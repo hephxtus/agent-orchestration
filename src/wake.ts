@@ -43,7 +43,11 @@ async function post(deps: WakeDeps, url: string, headers: Record<string, string>
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(15_000),
   });
-  return { ok: res.ok, detail: `HTTP ${res.status}` };
+  if (!res.ok) return { ok: false, detail: `HTTP ${res.status}` };
+  // JSON-RPC (A2A) reports errors with HTTP 200 and an "error" member.
+  const json = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+  if (json?.error) return { ok: false, detail: `JSON-RPC error: ${json.error.message ?? "unknown"}` };
+  return { ok: true, detail: `HTTP ${res.status}` };
 }
 
 export async function wakeAgent(agent: Agent, task: Task, cfg: AgentWakeConfig | undefined, deps: WakeDeps): Promise<WakeResult> {
@@ -65,17 +69,19 @@ export async function wakeAgent(agent: Agent, task: Task, cfg: AgentWakeConfig |
     }
 
     case "a2a": {
-      // A2A JSON-RPC "message/send" with a single text part.
+      // A2A v1.0 JSON-RPC "SendMessage" (Hermes and pi serve it at the root URL).
+      // contextId = Notion task id, so follow-ups about the same task share a context.
       if (!cfg?.url) return { ok: false, detail: "a2a url missing" };
       return post(deps, cfg.url, bearer(cfg, deps.env), {
         jsonrpc: "2.0",
         id: `task-${task.id}`,
-        method: "message/send",
+        method: "SendMessage",
         params: {
           message: {
-            role: "user",
-            messageId: `wake-${task.id}-${task.attempts}`,
-            parts: [{ kind: "text", text: wakeMessage(task, agent) }],
+            role: "ROLE_USER",
+            messageId: `wake-${task.id}-${task.attempts}-${task.hopCount}`,
+            contextId: task.id,
+            parts: [{ text: wakeMessage(task, agent) }],
             metadata: { taskUrl: task.url },
           },
         },

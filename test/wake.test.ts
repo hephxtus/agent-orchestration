@@ -18,10 +18,19 @@ describe("wake adapters", () => {
     expect(JSON.parse(calls[0].init.body).task.url).toBe("https://notion.so/t1");
   });
 
-  it("a2a sends a JSON-RPC message/send", async () => {
+  it("a2a sends a v1.0 JSON-RPC SendMessage", async () => {
     const calls: any[] = [];
-    await wakeAgent(agent({ id: "o", name: "OpenClaw" }), task(), { adapter: "a2a", url: "http://oc/a2a" }, { env: {}, fetch: fakeFetch(calls) });
-    expect(JSON.parse(calls[0].init.body).method).toBe("message/send");
+    await wakeAgent(agent({ id: "o", name: "Hermes" }), task(), { adapter: "a2a", url: "http://hermes:9900/" }, { env: {}, fetch: fakeFetch(calls) });
+    const body = JSON.parse(calls[0].init.body);
+    expect(body.method).toBe("SendMessage");
+    expect(body.params.message.role).toBe("ROLE_USER");
+    expect(body.params.message.parts[0].text).toContain("https://notion.so/t1");
+  });
+
+  it("treats a JSON-RPC error reply as a failed wake", async () => {
+    const f = (async () => new Response(JSON.stringify({ jsonrpc: "2.0", error: { message: "unauthorized" } }), { status: 200 })) as typeof fetch;
+    const r = await wakeAgent(agent({ id: "o", name: "Hermes" }), task(), { adapter: "a2a", url: "http://hermes:9900/" }, { env: {}, fetch: f });
+    expect(r).toMatchObject({ ok: false, detail: "JSON-RPC error: unauthorized" });
   });
 
   it("schedule-only agents need no call", async () => {
