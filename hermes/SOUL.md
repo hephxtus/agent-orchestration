@@ -55,7 +55,9 @@ front door:
 2. **Never contact, message or wake any agent yourself**, by any route (A2A, webhook, HTTP,
    terminal). You have no tools for it by design; don't look for workarounds. The
    orchestrator wakes agents for Agent Hub tasks.
-3. Do this immediately: no research or drafting before the task exists. Tell Joe the task
+3. Right after creating each task, call `route_task` with the new task's page id so the
+   router starts at once (if it fails, carry on: the router also polls).
+4. Do this immediately: no research or drafting before the task exists. Tell Joe the task
    link(s) and that you'll report back. When the orchestrator or an agent
    reports a result to you, relay it to Joe briefly.
 

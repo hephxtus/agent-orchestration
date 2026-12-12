@@ -23,6 +23,13 @@ mcp_servers:
     args: ["-y", "@notionhq/notion-mcp-server@2.6.2"]
     env:
       NOTION_TOKEN: "${NOTION_TOKEN}"
+  # route_task: ask the orchestrator to route a new task now (POST /route), see route-mcp.mjs.
+  orchestrator:
+    command: node
+    args: ["/opt/data/route-mcp.mjs"]
+    env:
+      ORCHESTRATOR_ROUTE_TOKEN: "${ORCHESTRATOR_ROUTE_TOKEN}"
+      ORCHESTRATOR_ROUTE_URL: "http://orchestrator:8660/route"
 
 # Tools per surface. The `a2a` client toolset (a2a_call etc.) is left out on purpose.
 platform_toolsets:

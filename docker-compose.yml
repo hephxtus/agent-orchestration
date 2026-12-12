@@ -17,8 +17,9 @@ services:
     volumes:
       - ./hermes/config.yaml:/seed/config.yaml:ro
       - ./hermes/SOUL.md:/seed/SOUL.md:ro
+      - ./hermes/route-mcp.mjs:/seed/route-mcp.mjs:ro
       - hermes-data:/opt/data
-    command: ["sh", "-c", "for f in config.yaml SOUL.md; do cp /seed/$$f /opt/data/$$f && chown 10000:10000 /opt/data/$$f && chmod 640 /opt/data/$$f; done"]
+    command: ["sh", "-c", "for f in config.yaml SOUL.md route-mcp.mjs; do cp /seed/$$f /opt/data/$$f && chown 10000:10000 /opt/data/$$f && chmod 640 /opt/data/$$f; done"]
     restart: "no"
 
   hermes:
@@ -61,6 +62,8 @@ services:
       # Answer every message in the home channel, no @mention needed (DMs never need one).
       DISCORD_FREE_RESPONSE_CHANNELS: ${DISCORD_HOME_CHANNEL:-}
       # No PI_A2A_TOKEN on purpose: Hermes must not call pi; the orchestrator wakes agents.
+      # Lets Hermes's route_task tool ask the orchestrator to route a new task at once.
+      ORCHESTRATOR_ROUTE_TOKEN: ${ORCHESTRATOR_ROUTE_TOKEN:-}
       TZ: "Pacific/Auckland"
     volumes:
       - hermes-data:/opt/data
