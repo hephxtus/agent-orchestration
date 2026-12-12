@@ -1,0 +1,11 @@
+# System git config for the pi container. Joe's own ~/.gitconfig (name, email) is mounted
+# read-only on top of this as the global config.
+[safe]
+	# Repos are bind-mounted from Windows and owned by another uid.
+	directory = *
+[credential "https://github.com"]
+	# Push over HTTPS with the fine-grained token in GH_TOKEN (from the repo .env).
+	helper =
+	helper = "!f() { test \"$1\" = get && test -n \"$GH_TOKEN\" && echo username=x-access-token && echo \"password=$GH_TOKEN\"; }; f"
+[push]
+	autoSetupRemote = true

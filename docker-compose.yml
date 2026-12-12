@@ -89,9 +89,15 @@ services:
       PI_WEBHOOK_SECRET: ${PI_WEBHOOK_SECRET:-}
       PI_MODEL: "openrouter/anthropic/claude-haiku-5.5"
       PI_TIMEOUT_SEC: "1800"
+      # Optional fine-grained GitHub token for pushing pi's branches and opening PRs.
+      GH_TOKEN: ${GH_TOKEN:-}
       TZ: "Pacific/Auckland"
     volumes:
       - pi-workspace:/workspace
+      # Joe's code folder (the parent of this repo), read-write, so pi works in his repos.
+      - ..:/code
+      # Joe's own git identity, read-only.
+      - ${USERPROFILE}/.gitconfig:/home/node/.gitconfig:ro
 
   # Our TypeScript orchestrator (src/): polls Notion Tasks, routes, wakes agents, closes
   # the feedback loop. Wakes Hermes over A2A as peer "orchestrator". No ports exposed.
