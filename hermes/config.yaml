@@ -32,8 +32,11 @@ mcp_servers:
       ORCHESTRATOR_ROUTE_URL: "http://orchestrator:8660/route"
 
 # Tools per surface. The `a2a` client toolset (a2a_call etc.) is left out on purpose.
+# On Discord and the API, Hermes is a receptionist: no web, terminal, files, code or
+# delegation, so it can't do task work itself. MCP tools (Notion, route_task) stay on.
+# The `a2a` surface is how the orchestrator wakes Hermes as a worker, so it keeps full tools.
 platform_toolsets:
-  api_server: [code_execution, connections, cronjob, delegation, file, memory, session_search, skills, terminal, todo, web]
-  discord: [clarify, code_execution, connections, cronjob, delegation, file, memory, session_search, skills, terminal, todo, vision, web]
+  api_server: [clarify, memory, session_search, todo, vision]
+  discord: [clarify, memory, session_search, todo, vision]
   a2a: [hermes-a2a, clarify, code_execution, connections, cronjob, delegation, file, memory, session_search, skills, terminal, todo, web]
   webhook: [clarify, vision, web]
