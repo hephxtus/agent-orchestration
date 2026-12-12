@@ -28,9 +28,11 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks: [broker-internal]
     read_only: true
-    # The image's entrypoint writes /usr/local/etc/haproxy/haproxy.cfg at start-up.
-    # The root filesystem is read-only, so that directory gets a writable tmpfs.
-    tmpfs: [/run, /usr/local/etc/haproxy]
+    # The image's entrypoint renders haproxy.cfg next to its template, which a read-only root
+    # can't do (and a tmpfs over that folder hides the template). So render it into the /run
+    # tmpfs instead and start haproxy the same way the stock entrypoint would. IPv4 only.
+    tmpfs: [/run]
+    entrypoint: ["/bin/sh", "-c", "sed 's/$${BIND_CONFIG}/:2375/g' /usr/local/etc/haproxy/haproxy.cfg.template > /run/haproxy.cfg && exec haproxy -W -db -f /run/haproxy.cfg"]
 
   broker:
     build:

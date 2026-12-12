@@ -75,7 +75,9 @@ describe("broker compose", () => {
   it("proxy keeps read_only and has a writable haproxy config path", () => {
     const p = code(blocks["docker-proxy"]!);
     expect(p).toMatch(/read_only: true/);
-    expect(p).toMatch(/tmpfs: \[.*\/usr\/local\/etc\/haproxy.*\]/);
+    expect(p).toMatch(/tmpfs: \[.*\/run.*\]/);
+    expect(p).toContain("/run/haproxy.cfg");
+    expect(p).not.toMatch(/tmpfs: \[.*\/usr\/local\/etc\/haproxy.*\]/); // would hide the template
   });
   it("the docker socket is mounted into no service except docker-proxy", () => {
     for (const [name, block] of Object.entries(blocks)) {
