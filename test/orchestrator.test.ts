@@ -19,6 +19,9 @@ class FakeHub implements Hub {
     if (p.agentId !== undefined) t.agentIds = p.agentId ? [p.agentId] : [];
     if (p.hopCount !== undefined) t.hopCount = p.hopCount;
     if (p.attempts !== undefined) t.attempts = p.attempts;
+    if (p.name) t.name = p.name;
+    if (p.successCriteria !== undefined) t.successCriteria = p.successCriteria;
+    if (p.needsApproval !== undefined) t.needsApproval = p.needsApproval;
   }
   async writeResult(id: string, result: string, outcome: any) {
     const t = this.tasks.get(id)!;
@@ -27,7 +30,7 @@ class FakeHub implements Hub {
   }
   async createChildTask(parent: Task, f: any) {
     const id = `c${this.next++}`;
-    const child = task({ id, url: `https://notion.so/${id}`, name: parent.name, parentIds: [parent.id], agentIds: f.agentId ? [f.agentId] : [], hopCount: f.hopCount, attempts: f.attempts });
+    const child = task({ id, url: `https://notion.so/${id}`, name: f.name ?? parent.name, successCriteria: f.successCriteria ?? parent.successCriteria, parentIds: [parent.id], agentIds: f.agentId ? [f.agentId] : [], hopCount: f.hopCount, attempts: f.attempts });
     this.tasks.set(id, child);
     parent.subTaskIds.push(id);
     return child;
@@ -38,7 +41,7 @@ class FakeHub implements Hub {
 const config = (over: Partial<Config> = {}): Config => ({
   notionToken: "x", tasksDataSourceId: "", agentsDataSourceId: "", logDataSourceId: "",
   pollIntervalMs: 1000, hopLimit: 4, maxAttempts: 1, stateFile: "", discordWebhookUrl: null,
-  openRouterApiKey: null, routerModel: "", dryRun: false,
+  openRouterApiKey: null, jevModel: "typesafe/jev-1.14", jevMinConfidence: 0.6, maxRefinements: 3, refinerAgent: "Hermes", dryRun: false,
   agentWake: { "Claude Code (headless)": { adapter: "claude-cli" }, "ChatGPT Dot": { adapter: "schedule" } },
   ...over,
 });
@@ -52,6 +55,7 @@ function setup(answer: string, code = 0) {
   const o = new Orchestrator({
     hub, config: config(), store: new MemoryStateStore(),
     notifier: { send: async (m) => void sent.push(m) },
+    jev: null, refiner: null,
     wake: { env: {}, fetch: fetch, runClaude: async (p) => (prompts.push(p), { code, stdout: JSON.stringify({ result: answer }), stderr: "" }) },
   });
   return { hub, o, sent, prompts };
@@ -104,11 +108,128 @@ describe("orchestrator end to end (fake Notion)", () => {
     const { hub } = setup("x");
     const o = new Orchestrator({
       hub, config: config({ dryRun: true }), store: new MemoryStateStore(),
-      notifier: { send: async () => {} }, wake: { env: {}, fetch },
+      notifier: { send: async () => {} }, wake: { env: {}, fetch }, jev: null, refiner: null,
     });
     hub.tasks.set("t1", task());
     const report = await o.tick();
     expect(report[0]?.action.kind).toBe("route");
     expect(hub.tasks.get("t1")!.agentIds).toEqual([]);
+  });
+});
+
+// ---------- Jev routing with refinement ----------
+import type { DecideClient, Answer } from "../src/decide.ts";
+import type { Refiner, Refinement } from "../src/refine.ts";
+
+/** Fake Jev. "agent_0" in fn's answers is rewritten to whichever key offers Claude Code. */
+function jevWith(fn: (state: any) => Record<string, Answer>): DecideClient {
+  return {
+    decide: async (state, questions: any) => {
+      const answers = fn(state);
+      const crit = questions.agent?.criteria ?? {};
+      const ccKey = Object.keys(crit).find((k) => String(crit[k]).startsWith("Claude Code")) ?? "agent_0";
+      const a = answers.agent;
+      if (a?.type === "choice" && a.choice === "agent_0") answers.agent = { ...a, choice: ccKey };
+      return { answers, cost: 0, model: "jev" };
+    },
+  };
+}
+const confident = (over: Record<string, Answer> = {}): Record<string, Answer> => structuredClone({
+  agent: { type: "choice", choice: "agent_0", probabilities: { agent_0: 0.95 }, confidence: 0.95 },
+  work_kind: { type: "choice", choice: "code", probabilities: { code: 1 } },
+  difficulty: { type: "score", score: 2 },
+  brief_ok: { type: "noul", noul: 0.9 },
+  decompose: { type: "noul", noul: 0.1 },
+  risky: { type: "noul", noul: 0.1 },
+  ...over,
+}) as Record<string, Answer>;
+const unsure = confident({ agent: { type: "choice", choice: "agent_0", probabilities: { agent_0: 0.4 }, confidence: 0.4 } });
+
+function jevSetup(j: DecideClient, refiner: Refiner | null) {
+  const claude = agent({ id: "cc", name: "Claude Code (headless)", wakeMethod: null, dataAllowed: "Anything", goodAt: "coding" });
+  const dot = agent({ id: "dot", name: "ChatGPT Dot", goodAt: "writing" });
+  const hub = new FakeHub([claude, dot]);
+  const sent: string[] = [];
+  const o = new Orchestrator({
+    hub, config: config(), store: new MemoryStateStore(),
+    notifier: { send: async (m) => void sent.push(m) },
+    wake: { env: {}, fetch, runClaude: async () => ({ code: 0, stdout: JSON.stringify({ result: "ok\nOUTCOME: Done" }), stderr: "" }) },
+    jev: j, refiner,
+  });
+  return { hub, o, sent };
+}
+
+function refinerReturning(...replies: Refinement[]): Refiner & { calls: number } {
+  const r = { calls: 0, async refine() { return replies[Math.min(r.calls++, replies.length - 1)]!; } };
+  return r;
+}
+
+describe("orchestrator with Jev", () => {
+  it("routes a confident task and passes difficulty on", async () => {
+    const { hub, o } = jevSetup(jevWith(() => confident()), null);
+    hub.tasks.set("t1", task({ name: "Fix the login bug" }));
+    await o.tick();
+    expect(hub.tasks.get("t1")!.agentIds).toEqual(["cc"]);
+  });
+
+  it("sends a low-confidence task to Hermes to rewrite, then routes the clearer brief", async () => {
+    const j = jevWith((state) => (state.task === "Fix the login bug in auth.ts" ? confident() : unsure));
+    const refiner = refinerReturning({ kind: "rewrite", name: "Fix the login bug in auth.ts", successCriteria: "Tests pass" });
+    const { hub, o } = jevSetup(j, refiner);
+    hub.tasks.set("t1", task({ name: "fix it" }));
+    await o.tick(); // unsure -> Hermes rewrites
+    expect(hub.tasks.get("t1")!.name).toBe("Fix the login bug in auth.ts");
+    expect(hub.tasks.get("t1")!.agentIds).toEqual([]);
+    await o.tick(); // confident now -> routed
+    expect(hub.tasks.get("t1")!.agentIds).toEqual(["cc"]);
+    expect(refiner.calls).toBe(1);
+  });
+
+  it("goes to Joe after 3 refinement rounds", async () => {
+    const refiner = refinerReturning({ kind: "rewrite", name: "still vague", successCriteria: "" });
+    const { hub, o, sent } = jevSetup(jevWith(() => unsure), refiner);
+    hub.tasks.set("t1", task({ name: "vague" }));
+    for (let i = 0; i < 5; i++) await o.tick();
+    expect(refiner.calls).toBe(3);
+    expect(hub.tasks.get("t1")!.status).toBe("Needs input");
+    expect(sent.join("\n")).toContain("3 refinement rounds");
+  });
+
+  it("splits into sub-tasks, routes them, and settles the parent when all are done", async () => {
+    const j = jevWith((state) => (state.task.startsWith("Part") ? confident() : confident({ decompose: { type: "noul", noul: 0.9 } })));
+    const refiner = refinerReturning({ kind: "split", subtasks: [{ name: "Part A", successCriteria: "" }, { name: "Part B", successCriteria: "" }] });
+    const { hub, o, sent } = jevSetup(j, refiner);
+    hub.tasks.set("t1", task({ name: "Build A and also B" }));
+    await o.tick(); // split
+    const parent = hub.tasks.get("t1")!;
+    expect(parent.subTaskIds).toHaveLength(2);
+    expect(parent.status).toBe("In progress");
+    await o.tick(); // children routed to claude-cli, which answers Done
+    await o.tick(); // children marked Done -> parent settles
+    for (const id of parent.subTaskIds) expect(hub.tasks.get(id)!.status).toBe("Done");
+    expect(parent.status).toBe("Done");
+    expect(sent.join("\n")).toContain("All 2 sub-tasks");
+  });
+
+  it("holds a risky task for approval and routes it once Joe unticks", async () => {
+    const { hub, o, sent } = jevSetup(jevWith(() => confident({ risky: { type: "noul", noul: 0.9 } })), null);
+    hub.tasks.set("t1", task({ name: "Deploy to production" }));
+    await o.tick();
+    const t = hub.tasks.get("t1")!;
+    expect(t.needsApproval).toBe(true);
+    expect(t.agentIds).toEqual([]);
+    expect(sent.join("\n")).toContain("Approval needed");
+    await o.tick();
+    expect(t.agentIds).toEqual([]); // still held
+    t.needsApproval = false; // Joe approves
+    await o.tick();
+    expect(t.agentIds).toEqual(["cc"]);
+  });
+
+  it("escalates instead of refining when no refiner is configured", async () => {
+    const { hub, o } = jevSetup(jevWith(() => unsure), null);
+    hub.tasks.set("t1", task({ name: "vague" }));
+    await o.tick();
+    expect(hub.tasks.get("t1")!.status).toBe("Needs input");
   });
 });

@@ -12,6 +12,9 @@ export interface AgentWakeConfig {
   args?: string[];
   /** claude-cli only: max seconds before the run is killed. */
   timeoutSec?: number;
+  /** Optional model per Jev difficulty, passed to the agent as metadata.model, e.g.
+   *  {"trivial":"anthropic/claude-haiku-5.5","hard":"claude-cli"}. */
+  models?: Partial<Record<"trivial" | "routine" | "hard" | "expert", string>>;
 }
 
 export interface Config {
@@ -25,7 +28,11 @@ export interface Config {
   stateFile: string;
   discordWebhookUrl: string | null;
   openRouterApiKey: string | null;
-  routerModel: string;
+  jevModel: string;
+  jevMinConfidence: number;
+  maxRefinements: number;
+  /** Agents DB name of the agent that refines or splits unclear tasks. */
+  refinerAgent: string;
   agentWake: Record<string, AgentWakeConfig>;
   dryRun: boolean;
 }
@@ -64,7 +71,10 @@ export function loadConfig(opts: { dryRun?: boolean } = {}): Config {
     stateFile: process.env.STATE_FILE ?? resolve("data", "state.json"),
     discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL || null,
     openRouterApiKey: process.env.OPENROUTER_API_KEY || null,
-    routerModel: process.env.ROUTER_MODEL ?? "anthropic/claude-haiku-5.5",
+    jevModel: process.env.JEV_MODEL ?? "typesafe/jev-1.14",
+    jevMinConfidence: Number(process.env.JEV_MIN_CONFIDENCE ?? "0.6"),
+    maxRefinements: int("MAX_REFINEMENTS", 3),
+    refinerAgent: process.env.REFINER_AGENT ?? "Hermes",
     agentWake: loadAgentWakeConfig(),
     dryRun: opts.dryRun ?? false,
   };

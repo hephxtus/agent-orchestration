@@ -1,0 +1,112 @@
+import { describe, it, expect } from "vitest";
+import { classify, buildQuestions, type ClassifyOptions } from "../src/classify.ts";
+import { makeDecideClient, DecisionsApiError, type Answer, type DecideClient } from "../src/decide.ts";
+import { AGENTS, task } from "./fixtures.ts";
+
+const wake = { "Claude Duet": { adapter: "schedule" as const }, "ChatGPT Dot": { adapter: "schedule" as const } };
+// Eligible order from the scorer is [ChatGPT Dot, Claude Duet] -> agent_0 = Dot, agent_1 = Duet.
+
+function jev(answers: Record<string, Answer | undefined>, seen: any[] = []): DecideClient {
+  return {
+    async decide(state, questions, opts) {
+      seen.push({ state, questions, opts });
+      return { answers, cost: 0.00004, model: "typesafe/jev-1.14" };
+    },
+  };
+}
+
+const good: Record<string, Answer> = {
+  agent: { type: "choice", choice: "agent_1", probabilities: { agent_0: 0.1, agent_1: 0.9 }, confidence: 0.9 },
+  work_kind: { type: "choice", choice: "research", probabilities: { research: 0.8 } },
+  difficulty: { type: "score", score: 1.2 },
+  brief_ok: { type: "noul", noul: 0.9 },
+  decompose: { type: "noul", noul: 0.1 },
+  risky: { type: "noul", noul: 0.05 },
+};
+
+const opts = (j: DecideClient | null, over: Partial<ClassifyOptions> = {}): ClassifyOptions => ({ wake, jev: j, minConfidence: 0.6, ...over });
+
+describe("Jev classification", () => {
+  it("assigns the agent Jev picks, with work type and difficulty", async () => {
+    const c = await classify(task(), AGENTS, opts(jev(good)));
+    expect(c).toMatchObject({ kind: "assign", agent: { name: "Claude Duet" }, meta: { workKind: "research", difficulty: "routine", via: "jev" } });
+  });
+
+  it("only offers agents that passed the rule filters", async () => {
+    const seen: any[] = [];
+    await classify(task(), AGENTS, opts(jev(good, seen)));
+    const criteria = seen[0].questions.agent.criteria;
+    expect(Object.keys(criteria)).toEqual(["agent_0", "agent_1"]);
+    expect(JSON.stringify(criteria)).not.toContain("Hermes");
+  });
+
+  it("sends low confidence back for refinement instead of guessing", async () => {
+    const c = await classify(task(), AGENTS, opts(jev({ ...good, agent: { type: "choice", choice: "agent_0", probabilities: { agent_0: 0.5 }, confidence: 0.5 } })));
+    expect(c).toMatchObject({ kind: "refine", split: false });
+  });
+
+  it("rejects a pick outside the offered set", async () => {
+    const c = await classify(task(), AGENTS, opts(jev({ ...good, agent: { type: "choice", choice: "agent_9", probabilities: {}, confidence: 0.99 } })));
+    expect(c.kind).toBe("refine");
+  });
+
+  it("treats a refused agent question as not confident", async () => {
+    const c = await classify(task(), AGENTS, opts(jev({ ...good, agent: { type: "refusal" } })));
+    expect(c.kind).toBe("refine");
+  });
+
+  it("asks for a split when Jev says decompose", async () => {
+    const c = await classify(task(), AGENTS, opts(jev({ ...good, decompose: { type: "noul", noul: 0.8 } })));
+    expect(c).toMatchObject({ kind: "refine", split: true });
+  });
+
+  it("refines an unclear brief", async () => {
+    const c = await classify(task(), AGENTS, opts(jev({ ...good, brief_ok: { type: "noul", noul: 0.2 } })));
+    expect(c).toMatchObject({ kind: "refine", split: false });
+  });
+
+  it("holds risky work for approval, failing closed when risk is unanswered", async () => {
+    expect((await classify(task(), AGENTS, opts(jev({ ...good, risky: { type: "noul", noul: 0.7 } })))).kind).toBe("needs-approval");
+    expect((await classify(task(), AGENTS, opts(jev({ ...good, risky: { type: "refusal" } })))).kind).toBe("needs-approval");
+  });
+
+  it("doesn't re-flag risk once Joe approved", async () => {
+    const c = await classify(task(), AGENTS, opts(jev({ ...good, risky: { type: "noul", noul: 0.9 } }), { riskApproved: true }));
+    expect(c.kind).toBe("assign");
+  });
+
+  it("falls back to the keyword scorer when the API errors", async () => {
+    const broken: DecideClient = { decide: async () => { throw new DecisionsApiError("decisions HTTP 503"); } };
+    const c = await classify(task(), AGENTS, opts(broken));
+    expect(c).toMatchObject({ kind: "assign", agent: { name: "ChatGPT Dot" }, meta: { via: "fallback" } });
+  });
+
+  it("pins personal data to ZDR endpoints", async () => {
+    const seen: any[] = [];
+    await classify(task({ name: "Email sam@example.com" }), AGENTS, opts(jev(good, seen)));
+    expect(seen[0].opts).toEqual({ zdr: true });
+  });
+
+  it("skips the agent question when only one agent is eligible", () => {
+    expect(buildQuestions([AGENTS[0]!]).agent).toBeUndefined();
+    expect(Object.keys(buildQuestions(AGENTS))).toContain("agent");
+  });
+});
+
+describe("Decisions API client", () => {
+  it("posts model, state, questions and ZDR provider prefs", async () => {
+    let sent: any;
+    const f = (async (_u: any, init: any) => {
+      sent = JSON.parse(init.body);
+      return new Response(JSON.stringify({ model: "typesafe/jev-1.14", answers: { x: { type: "noul", noul: 1 } }, usage: { cost: 0.1 } }), { status: 200 });
+    }) as typeof fetch;
+    const r = await makeDecideClient({ apiKey: "k", model: "typesafe/jev-1.14", fetch: f }).decide({ a: 1 }, { x: { type: "noul" } }, { zdr: true });
+    expect(sent).toMatchObject({ model: "typesafe/jev-1.14", state: { a: 1 }, provider: { zdr: true } });
+    expect(r.cost).toBe(0.1);
+  });
+
+  it("turns HTTP errors into DecisionsApiError", async () => {
+    const f = (async () => new Response(JSON.stringify({ error: { code: 402, message: "Insufficient credits" } }), { status: 402 })) as typeof fetch;
+    await expect(makeDecideClient({ apiKey: "k", model: "m", fetch: f }).decide("s", {})).rejects.toThrow("Insufficient credits");
+  });
+});

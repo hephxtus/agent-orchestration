@@ -37,7 +37,7 @@ describe("feedback loop", () => {
   });
   it("holds tasks that need approval and never wakes for them", () => {
     expect(decide(task({ needsApproval: true }), ctx()).kind).toBe("hold-for-approval");
-    expect(decide(task({ needsApproval: true }), ctx({ woken: true })).kind).toBe("none");
+    expect(decide(task({ needsApproval: true }), ctx({ approvalNotified: true })).kind).toBe("none");
   });
   it("expires past-deadline tasks", () => {
     expect(decide(task({ agentIds: ["a"], deadline: "2026-12-11" }), ctx({ woken: true }))).toMatchObject({ status: "Expired" });

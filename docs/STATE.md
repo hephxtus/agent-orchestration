@@ -7,9 +7,21 @@
 - `notion.ts`: Agent Hub client (data sources API). Reads Agents and open Tasks; the
   orchestrator only writes Status, Agent, Hop count, Attempts, Claimed at, child tasks and
   Agent Log entries (its own entries are pre-ticked Handled).
-- `router.ts`: hard filters (personal data vs `Data allowed`, wakeable, not already tried),
-  then score by skill overlap with `Good at` / `Can reach` plus latency. Optional
-  OpenRouter LLM tiebreak when the top two are close. Explanation is logged.
+- `classify.ts` + `decide.ts`: **Jev routing** (TypeSafe `typesafe/jev-1.14` via
+  OpenRouter's alpha Decisions API, ~200-500 ms per call). Rule filters in `router.ts` run
+  first (personal data vs `Data allowed`, wakeable, not already tried), then one Jev call
+  answers agent (choice over eligible agents only), work kind, difficulty, brief clarity,
+  split, risky. Personal-data tasks go to ZDR endpoints only.
+  - risky (or unanswered) → `Needs my approval` + Discord ping; not re-flagged once Joe unticks.
+  - split, unclear brief, or agent confidence < `JEV_MIN_CONFIDENCE` (0.6) → back to Hermes
+    (`refine.ts`, synchronous A2A) to rewrite, split into sub-tasks, or ask Joe a question.
+    After `MAX_REFINEMENTS` (3) rounds across the chain → Joe. Split parents settle when all
+    sub-tasks finish.
+  - Jev API error / no OpenRouter key → the old keyword scorer in `router.ts` picks.
+  - Work kind + difficulty go to agents in the wake metadata (`routing`), with an optional
+    per-agent `models` map in `agents.config.json` choosing the model tier.
+  Checked live 2026-12-12: code task → pi, research → ChatGPT Dot, summary → Claude Duet,
+  "deploy to prod and email customers" → held for approval.
 - `wake.ts`: adapters `schedule` (no-op), `webhook`, `a2a` (v1.0 JSON-RPC SendMessage),
   and `claude-fire`. Headless Claude (`claude -p`) runs inside the pi worker, not in the
   orchestrator, so the orchestrator image has no Claude CLI or Claude token. (A

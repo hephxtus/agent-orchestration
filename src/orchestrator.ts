@@ -4,7 +4,9 @@ import type { Config } from "./config.ts";
 import type { Notifier } from "./notify.ts";
 import type { StateStore } from "./state.ts";
 import { decide, type Action } from "./loop.ts";
-import { route, openRouterTiebreak } from "./router.ts";
+import { classify } from "./classify.ts";
+import type { DecideClient } from "./decide.ts";
+import type { Refiner } from "./refine.ts";
 import { wakeAgent, type WakeDeps } from "./wake.ts";
 
 export type Hub = Pick<AgentHub, "agents" | "openTasks" | "getTask" | "updateTask" | "writeResult" | "createChildTask" | "log">;
@@ -15,6 +17,10 @@ export interface Deps {
   notifier: Notifier;
   store: StateStore;
   wake: WakeDeps;
+  /** Jev Decisions client; null = keyword scorer only. */
+  jev: DecideClient | null;
+  /** Hermes, asked to refine or split tasks Jev can't route. null = ask Joe instead. */
+  refiner: Refiner | null;
   now?: () => Date;
 }
 
@@ -61,12 +67,13 @@ export class Orchestrator {
   decideFor(task: Task): Action {
     const s = this.d.store.state;
     const spawnedChild = (task.outcome === "Blocked" || task.outcome === "Failed") && task.subTaskIds.length > 0;
-    const woken = s.woken[task.id]?.agentId === task.agentIds[0] || Boolean(s.approvalNotified[task.id]);
+    const woken = s.woken[task.id]?.agentId === task.agentIds[0];
     return decide(task, {
       now: this.now(),
       hopLimit: this.d.config.hopLimit,
       maxAttempts: this.d.config.maxAttempts,
       woken,
+      approvalNotified: Boolean(s.approvalNotified[task.id]),
       handled: Boolean(s.handled[task.id]) || spawnedChild,
     });
   }
@@ -77,18 +84,8 @@ export class Orchestrator {
     const at = this.now().toISOString();
 
     switch (action.kind) {
-      case "route": {
-        const decision = await route(task, agents, {
-          exclude: s.exclude[task.id],
-          wake: config.agentWake,
-          tiebreak: config.openRouterApiKey ? openRouterTiebreak(config.openRouterApiKey, config.routerModel) : undefined,
-        });
-        if (!decision.agent) return this.escalate(task, decision.explanation);
-        const hopCount = task.hopCount + 1;
-        await hub.updateTask(task.id, { agentId: decision.agent.id, hopCount });
-        await hub.log({ title: `Routed ${label(task)} to ${decision.agent.name}`, kind: "Finding", details: decision.explanation, taskId: task.id, agentId: decision.agent.id });
-        return this.wake({ ...task, agentIds: [decision.agent.id], hopCount });
-      }
+      case "route":
+        return this.route(task, agents);
 
       case "wake":
         return this.wake(task);
@@ -135,12 +132,106 @@ export class Orchestrator {
     }
   }
 
+  /** Jev classification -> assign, hold for approval, or refine/split via Hermes. */
+  private async route(task: Task, agents: Agent[]): Promise<void> {
+    const { hub, store, config, notifier } = this.d;
+    const s = store.state;
+    const at = this.now().toISOString();
+    const parentResult = task.parentIds[0] ? await hub.getTask(task.parentIds[0]).then((p) => p.result).catch(() => "") : "";
+    const c = await classify(task, agents, {
+      exclude: s.exclude[task.id],
+      wake: config.agentWake,
+      jev: this.d.jev,
+      minConfidence: config.jevMinConfidence,
+      riskApproved: Boolean(s.riskFlagged[task.id]),
+      parentResult,
+    });
+
+    switch (c.kind) {
+      case "no-agent":
+        return this.escalate(task, c.explanation);
+
+      case "needs-approval":
+        s.riskFlagged[task.id] = at;
+        s.approvalNotified[task.id] = at;
+        await hub.updateTask(task.id, { needsApproval: true });
+        await hub.log({ title: `Held ${label(task)} for approval`, kind: "Finding", details: c.explanation, taskId: task.id });
+        return notifier.send(`Approval needed for ${label(task)}: ${c.explanation} Untick "Needs my approval" to let it run. ${task.url}`);
+
+      case "refine":
+        return this.refine(task, c.explanation, c.split);
+
+      case "assign": {
+        const hopCount = task.hopCount + 1;
+        s.hints[task.id] = { workKind: c.meta.workKind, difficulty: c.meta.difficulty };
+        await hub.updateTask(task.id, { agentId: c.agent.id, hopCount });
+        await hub.log({ title: `Routed ${label(task)} to ${c.agent.name}`, kind: "Finding", details: c.explanation, taskId: task.id, agentId: c.agent.id });
+        return this.wake({ ...task, agentIds: [c.agent.id], hopCount });
+      }
+    }
+  }
+
+  /** Send an unroutable task back to Hermes to rewrite or split; after maxRefinements rounds, Joe. */
+  private async refine(task: Task, reason: string, split: boolean): Promise<void> {
+    const { hub, store, config, notifier } = this.d;
+    const s = store.state;
+    const rounds = s.refinements[task.id] ?? 0;
+    if (rounds >= config.maxRefinements) {
+      return this.escalate(task, `still unclear after ${rounds} refinement rounds. Last check: ${reason}`);
+    }
+    if (!this.d.refiner) return this.escalate(task, `${reason} (no refiner agent configured)`);
+
+    const round = rounds + 1;
+    s.refinements[task.id] = round;
+    let r;
+    try {
+      r = await this.d.refiner.refine(task, reason, split, round);
+    } catch (err) {
+      return this.escalate(task, `${reason} Refining via ${config.refinerAgent} failed: ${String(err instanceof Error ? err.message : err).slice(0, 200)}`);
+    }
+
+    switch (r.kind) {
+      case "ask-joe":
+        await hub.updateTask(task.id, { status: "Needs input" });
+        s.handled[task.id] = { action: "refine:ask-joe", at: this.now().toISOString() };
+        return notifier.send(`Question on ${label(task)}: ${r.question}\n${task.url}`);
+
+      case "rewrite":
+        // Same task, clearer brief; the next tick re-classifies it.
+        await hub.updateTask(task.id, { name: r.name, successCriteria: r.successCriteria });
+        await hub.log({ title: `Refined ${label(task)} (round ${round})`, kind: "Finding", details: `${reason} ${config.refinerAgent}: ${r.note ?? "rewrote the brief"}`, taskId: task.id });
+        return;
+
+      case "split": {
+        const ids: string[] = [];
+        for (const st of r.subtasks) {
+          const child = await hub.createChildTask(task, {
+            agentId: null,
+            hopCount: task.hopCount,
+            attempts: 0,
+            name: st.name,
+            successCriteria: st.successCriteria,
+            note: `Sub-task split out by ${config.refinerAgent}.`,
+          });
+          s.refinements[child.id] = round; // the 3-round limit counts across the whole chain
+          if (s.exclude[task.id]) s.exclude[child.id] = [...s.exclude[task.id]!];
+          ids.push(child.id);
+        }
+        s.splits[task.id] = ids;
+        s.handled[task.id] = { action: `split:${ids.length}`, at: this.now().toISOString() };
+        await hub.updateTask(task.id, { status: "In progress" });
+        await hub.log({ title: `Split ${label(task)} into ${ids.length} sub-tasks`, kind: "Finding", details: `${reason} ${r.note ?? ""}`.trim(), taskId: task.id });
+        return;
+      }
+    }
+  }
+
   private async wake(task: Task): Promise<void> {
     const { hub, store, config, notifier } = this.d;
     const agent = this.agentsById.get(task.agentIds[0] ?? "");
     if (!agent) return this.escalate(task, "assigned agent not found in the Agents database");
 
-    const res = await wakeAgent(agent, task, config.agentWake[agent.name], this.d.wake);
+    const res = await wakeAgent(agent, task, config.agentWake[agent.name], this.d.wake, store.state.hints[task.id] ?? {});
     store.state.woken[task.id] = { agentId: agent.id, at: this.now().toISOString() };
     if (!res.ok) {
       await hub.log({ title: `Could not wake ${agent.name}`, kind: "Error", details: `${label(task)}: ${res.detail}`, taskId: task.id, agentId: agent.id });
@@ -166,6 +257,18 @@ export class Orchestrator {
   private async propagate(task: Task, status: TaskStatus): Promise<void> {
     const parentId = task.parentIds[0];
     if (!parentId) return;
+    const siblings = this.d.store.state.splits[parentId];
+    if (siblings) {
+      // Split parent: settle only when every sub-task is finished.
+      const states = await Promise.all(siblings.map((id) => (id === task.id ? status : this.d.hub.getTask(id).then((t) => t.status))));
+      if (states.some((st) => !["Done", "Failed", "Expired", "Needs input"].includes(st))) return;
+      const parentStatus: TaskStatus = states.every((st) => st === "Done") ? "Done" : "Needs input";
+      await this.d.hub.updateTask(parentId, { status: parentStatus });
+      this.d.store.state.handled[parentId] = { action: `settled-by-split`, at: this.now().toISOString() };
+      const parent = await this.d.hub.getTask(parentId);
+      await this.d.notifier.send(`All ${siblings.length} sub-tasks of ${label(parent)} finished: ${parentStatus === "Done" ? "all done" : "some need you"}. ${parent.url}`);
+      return;
+    }
     await this.d.hub.updateTask(parentId, { status });
     this.d.store.state.handled[parentId] = { action: `settled-by:${task.id}`, at: this.now().toISOString() };
   }

@@ -50,7 +50,16 @@ async function post(deps: WakeDeps, url: string, headers: Record<string, string>
   return { ok: true, detail: `HTTP ${res.status}` };
 }
 
-export async function wakeAgent(agent: Agent, task: Task, cfg: AgentWakeConfig | undefined, deps: WakeDeps): Promise<WakeResult> {
+/** Routing hints from Jev, passed through so the agent can pick its model tier. */
+export interface WakeHints {
+  workKind?: string | null;
+  difficulty?: string | null;
+  model?: string | null;
+}
+
+export async function wakeAgent(agent: Agent, task: Task, cfg: AgentWakeConfig | undefined, deps: WakeDeps, hints: WakeHints = {}): Promise<WakeResult> {
+  const model = hints.model ?? (hints.difficulty ? cfg?.models?.[hints.difficulty as keyof NonNullable<AgentWakeConfig["models"]>] : undefined) ?? null;
+  const routing = { work_kind: hints.workKind ?? null, difficulty: hints.difficulty ?? null, model };
   const adapter = cfg?.adapter ?? (agent.wakeMethod === "Schedule only" ? "schedule" : undefined);
   if (!adapter) return { ok: false, detail: `no wake config for ${agent.name} (add it to agents.config.json)` };
 
@@ -65,6 +74,7 @@ export async function wakeAgent(agent: Agent, task: Task, cfg: AgentWakeConfig |
         agent: agent.name,
         task: { id: task.id, task_id: task.taskId, name: task.name, url: task.url },
         message: wakeMessage(task, agent),
+        routing,
       });
     }
 
@@ -82,7 +92,7 @@ export async function wakeAgent(agent: Agent, task: Task, cfg: AgentWakeConfig |
             messageId: `wake-${task.id}-${task.attempts}-${task.hopCount}`,
             contextId: task.id,
             parts: [{ text: wakeMessage(task, agent) }],
-            metadata: { taskUrl: task.url },
+            metadata: { taskUrl: task.url, ...routing },
           },
         },
       });

@@ -25,6 +25,8 @@ export interface LoopContext {
   maxAttempts: number;
   /** Has the orchestrator already woken the current agent for this task? */
   woken: boolean;
+  /** Has Joe already been asked to approve this task? */
+  approvalNotified?: boolean;
   /** Has this task already been handled (child spawned / escalated)? */
   handled: boolean;
 }
@@ -56,7 +58,7 @@ export function decide(task: Task, ctx: LoopContext): Action {
   if (task.status === "Needs input" || task.status === "Blocked") return { kind: "none", why: `waiting (${task.status})` };
 
   // 3. Approval gate: never wake an agent on a task Joe must approve.
-  if (task.needsApproval) return ctx.woken ? { kind: "none", why: "approval pending" } : { kind: "hold-for-approval" };
+  if (task.needsApproval) return ctx.approvalNotified ? { kind: "none", why: "approval pending" } : { kind: "hold-for-approval" };
 
   // 4. Deadline.
   if (task.deadline && new Date(task.deadline) < ctx.now && !task.outcome) {

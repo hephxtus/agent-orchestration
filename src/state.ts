@@ -12,14 +12,22 @@ export interface State {
   exclude: Record<string, string[]>;
   /** taskIds Joe has been told are waiting for approval */
   approvalNotified: Record<string, string>;
+  /** taskId -> refinement rounds so far (inherited by sub-tasks and rewrites) */
+  refinements: Record<string, number>;
+  /** taskIds Jev flagged as risky (once Joe unticks approval, they are not re-flagged) */
+  riskFlagged: Record<string, string>;
+  /** split parent -> its sub-task ids */
+  splits: Record<string, string[]>;
+  /** taskId -> Jev routing hints, for the wake */
+  hints: Record<string, { workKind: string | null; difficulty: string | null }>;
 }
 
-const EMPTY: State = { lastPoll: null, woken: {}, handled: {}, exclude: {}, approvalNotified: {} };
+const EMPTY: State = { lastPoll: null, woken: {}, handled: {}, exclude: {}, approvalNotified: {}, refinements: {}, riskFlagged: {}, splits: {}, hints: {} };
 
 export class StateStore {
   state: State;
   constructor(private path: string) {
-    this.state = existsSync(path) ? { ...EMPTY, ...JSON.parse(readFileSync(path, "utf8")) } : structuredClone(EMPTY);
+    this.state = existsSync(path) ? { ...structuredClone(EMPTY), ...JSON.parse(readFileSync(path, "utf8")) } : structuredClone(EMPTY);
   }
   save(): void {
     mkdirSync(dirname(this.path), { recursive: true });

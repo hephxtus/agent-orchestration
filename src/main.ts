@@ -3,6 +3,8 @@ import { AgentHub } from "./notion.ts";
 import { makeNotifier } from "./notify.ts";
 import { StateStore } from "./state.ts";
 import { Orchestrator } from "./orchestrator.ts";
+import { makeDecideClient } from "./decide.ts";
+import { makeHermesRefiner } from "./refine.ts";
 
 // Usage: tsx --env-file=.env src/main.ts [--once] [--dry-run]
 const once = process.argv.includes("--once");
@@ -15,7 +17,12 @@ const orchestrator = new Orchestrator({
   notifier: makeNotifier(dryRun ? null : config.discordWebhookUrl),
   store: new StateStore(config.stateFile),
   wake: { env: process.env, fetch },
+  jev: config.openRouterApiKey ? makeDecideClient({ apiKey: config.openRouterApiKey, model: config.jevModel }) : null,
+  refiner: config.agentWake[config.refinerAgent]?.adapter === "a2a"
+    ? makeHermesRefiner(config.agentWake[config.refinerAgent]!, process.env)
+    : null,
 });
+if (!config.openRouterApiKey) console.warn("[orchestrator] OPENROUTER_API_KEY not set: routing with the keyword scorer only");
 
 async function runOnce() {
   const report = await orchestrator.tick();

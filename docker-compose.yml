@@ -58,6 +58,8 @@ services:
       DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
       DISCORD_ALLOWED_USERS: ${DISCORD_ALLOWED_USERS:-}
       DISCORD_HOME_CHANNEL: ${DISCORD_HOME_CHANNEL:-}
+      # Answer every message in the home channel, no @mention needed (DMs never need one).
+      DISCORD_FREE_RESPONSE_CHANNELS: ${DISCORD_HOME_CHANNEL:-}
       # Token Hermes uses to call the pi worker over A2A (see a2a_agents in config.yaml).
       PI_A2A_TOKEN: ${PI_A2A_TOKEN:?set PI_A2A_TOKEN in .env}
       TZ: "Pacific/Auckland"
@@ -107,7 +109,11 @@ services:
     restart: unless-stopped
     environment:
       NOTION_TOKEN: ${NOTION_TOKEN:?set NOTION_TOKEN in .env}
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}     # optional LLM tiebreak in the router
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}     # Jev routing via the Decisions API
+      JEV_MODEL: "typesafe/jev-1.14"
+      JEV_MIN_CONFIDENCE: "0.6"
+      MAX_REFINEMENTS: "3"
+      REFINER_AGENT: "Hermes"
       PI_A2A_TOKEN: ${PI_A2A_TOKEN:-}
       HERMES_A2A_TOKEN: ${HERMES_A2A_TOKEN:-}
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}

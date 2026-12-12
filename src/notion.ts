@@ -57,6 +57,8 @@ export interface TaskPatch {
   attempts?: number;
   claimedAt?: string;
   needsApproval?: boolean;
+  name?: string;
+  successCriteria?: string;
 }
 
 /** Thin wrapper over the Notion API, limited to what the orchestrator may do. */
@@ -111,6 +113,8 @@ export class AgentHub {
     if (patch.hopCount !== undefined) properties["Hop count"] = { number: patch.hopCount };
     if (patch.attempts !== undefined) properties["Attempts"] = { number: patch.attempts };
     if (patch.claimedAt) properties["Claimed at"] = { date: { start: patch.claimedAt } };
+    if (patch.name) properties["Name"] = { title: rt(patch.name) };
+    if (patch.successCriteria !== undefined) properties["Success criteria"] = { rich_text: rt(patch.successCriteria) };
     if (patch.needsApproval !== undefined) properties["Needs my approval"] = { checkbox: patch.needsApproval };
     await this.client.pages.update({ page_id: id, properties } as any);
   }
@@ -123,13 +127,13 @@ export class AgentHub {
     } as any);
   }
 
-  async createChildTask(parent: Task, fields: { agentId: string | null; hopCount: number; attempts: number; note: string }): Promise<Task> {
+  async createChildTask(parent: Task, fields: { agentId: string | null; hopCount: number; attempts: number; note: string; name?: string; successCriteria?: string }): Promise<Task> {
     const page = await this.client.pages.create({
       parent: { type: "data_source_id", data_source_id: this.ids.tasks },
       properties: {
-        Name: { title: rt(parent.name) },
+        Name: { title: rt(fields.name ?? parent.name) },
         Status: { status: { name: "Queued" } },
-        "Success criteria": { rich_text: rt(parent.successCriteria) },
+        "Success criteria": { rich_text: rt(fields.successCriteria ?? parent.successCriteria) },
         "Parent task": { relation: [{ id: parent.id }] },
         ...(fields.agentId ? { Agent: { relation: [{ id: fields.agentId }] } } : {}),
         "Hop count": { number: fields.hopCount },

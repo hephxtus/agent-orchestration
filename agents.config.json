@@ -1,4 +1,6 @@
 {
+  "Hermes": { "adapter": "a2a", "url": "http://hermes:9900/", "tokenEnv": "HERMES_A2A_TOKEN" },
+  "My pi agent": { "adapter": "a2a", "url": "http://pi:8650/", "tokenEnv": "PI_A2A_TOKEN" },
   "Claude Duet": { "adapter": "schedule" },
   "Meta Muse": { "adapter": "schedule" },
   "ChatGPT Dot": { "adapter": "schedule" }
