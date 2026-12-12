@@ -107,6 +107,26 @@ export class AgentHub {
     return toTask((await this.client.pages.retrieve({ page_id: id })) as unknown as PageLike);
   }
 
+  /** Plain text of a page's top-level blocks (capped), for agents without Notion access. */
+  async pageText(id: string, maxChars = 6000): Promise<string> {
+    const lines: string[] = [];
+    let cursor: string | undefined;
+    let total = 0;
+    do {
+      const res: any = await this.client.blocks.children.list({ block_id: id, start_cursor: cursor, page_size: 100 });
+      for (const b of res.results as any[]) {
+        const rich = b[b.type]?.rich_text;
+        if (!Array.isArray(rich)) continue;
+        const t = rich.map((r: any) => r.plain_text).join("");
+        const prefix = b.type.startsWith("heading") ? "## " : b.type.includes("list_item") ? "- " : b.type === "to_do" ? "[ ] " : "";
+        lines.push(prefix + t);
+        total += t.length;
+      }
+      cursor = res.has_more && total < maxChars ? res.next_cursor : undefined;
+    } while (cursor);
+    return lines.join("\n").slice(0, maxChars);
+  }
+
   async updateTask(id: string, patch: TaskPatch): Promise<void> {
     const properties: Props = {};
     if (patch.status) properties["Status"] = { status: { name: patch.status } };

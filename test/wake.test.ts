@@ -97,3 +97,22 @@ describe("non-blocking A2A", () => {
     expect(await pollA2ATask(cfg, "x", { env: {}, fetch: f })).toMatchObject({ done: true, outcome: "Failed" });
   });
 });
+
+import { wakeMessage } from "../src/wake.ts";
+
+describe("wake brief", () => {
+  it("carries the whole brief and tells the agent to reply, not to edit Notion", () => {
+    const m = wakeMessage(task({ taskId: 18, successCriteria: "A table" }), agent({ id: "p", name: "My pi agent" }), "Step 1: read the repo");
+    expect(m).toContain("AGTASK-18");
+    expect(m).toContain("Success criteria: A table");
+    expect(m).toContain("Step 1: read the repo");
+    expect(m).toContain("reply with your result");
+    expect(m).not.toContain("write Result and Outcome");
+  });
+
+  it("takes a webhook agent's immediate answer", async () => {
+    const f = (async () => new Response(JSON.stringify({ taskId: "w1", status: "rejected", result: "this is travel booking" }), { status: 200 })) as unknown as typeof fetch;
+    const r = await wakeAgent(agent({ id: "p", name: "pi" }), task(), { adapter: "webhook", url: "http://pi:8650/webhook" }, { env: {}, fetch: f });
+    expect(r.result).toEqual({ text: "OUT OF SCOPE: this is travel booking", outcome: "Blocked" });
+  });
+});

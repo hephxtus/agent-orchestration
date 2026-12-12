@@ -9,7 +9,8 @@ import type { DecideClient } from "./decide.ts";
 import type { Refiner } from "./refine.ts";
 import { wakeAgent, pollA2ATask, type WakeDeps } from "./wake.ts";
 
-export type Hub = Pick<AgentHub, "agents" | "openTasks" | "getTask" | "updateTask" | "writeResult" | "createChildTask" | "log">;
+export type Hub = Pick<AgentHub, "agents" | "openTasks" | "getTask" | "updateTask" | "writeResult" | "createChildTask" | "log"> &
+  Partial<Pick<AgentHub, "pageText">>;
 
 export interface Deps {
   hub: Hub;
@@ -240,7 +241,9 @@ export class Orchestrator {
     const cfg = config.agentWake[agent.name];
     let res;
     try {
-      res = await wakeAgent(agent, task, cfg, this.d.wake, store.state.hints[task.id] ?? {});
+      const adapter = cfg?.adapter ?? "schedule";
+      const body = adapter === "schedule" || !hub.pageText ? "" : await hub.pageText(task.id).catch(() => "");
+      res = await wakeAgent(agent, task, cfg, this.d.wake, { ...(store.state.hints[task.id] ?? {}), body });
     } catch (err) {
       res = { ok: false, detail: String(err instanceof Error ? err.message : err).slice(0, 200) };
     }
