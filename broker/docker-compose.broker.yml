@@ -46,8 +46,6 @@ services:
       RESTART_ENABLED: "false"
       CLASSIFIER_ENABLED: "false"
       CLASSIFIER_API_KEY: ${CLASSIFIER_API_KEY:-}
-      CLASSIFIER_URL: ${CLASSIFIER_URL:-}
-      CLASSIFIER_MODEL: ${CLASSIFIER_MODEL:-}
     # No `ports:` on purpose: nothing is published to the host.
     networks: [broker-internal]
     read_only: true

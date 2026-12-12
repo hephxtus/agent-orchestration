@@ -13,7 +13,7 @@ Flow: caller -> `broker` (policy router) -> `docker-proxy` (tecnativa/docker-soc
 
 `BROKER_TOKEN` (required, broker won't start without it), `BROKER_HOST` (default 127.0.0.1),
 `BROKER_PORT` (default 8670), `DOCKER_PROXY_URL` (required), `BROKER_APPROVAL_SECRET`,
-`RESTART_ENABLED` (default off), `CLASSIFIER_ENABLED` (default off), `CLASSIFIER_API_KEY`, `CLASSIFIER_URL`, `CLASSIFIER_MODEL`.
+`RESTART_ENABLED` (default off), `CLASSIFIER_ENABLED` (default off), `CLASSIFIER_API_KEY` (secret, env only), optional `CLASSIFIER_URL` / `CLASSIFIER_MODEL` overrides.
 
 ## Threat model
 
@@ -23,8 +23,9 @@ Flow: caller -> `broker` (policy router) -> `docker-proxy` (tecnativa/docker-soc
 - Only the proxy mounts docker.sock; the proxy allows only GET on containers by default. The broker
   code never reads the socket. Responses carry name, state, running, health and restart count only.
 - The optional classifier is off by default and advice-only: it can only tighten decisions. It uses the
-  Decisions API, like the orchestrator's own decision calls. Joe must set `CLASSIFIER_URL` and
-  `CLASSIFIER_MODEL` (no defaults); if either or the key is missing it denies without any network call.
+  Decisions API, like the orchestrator's own decision calls. The URL and model are not secrets and default in code
+  (`broker/src/classifier-config.ts`: Jev's OpenRouter Decisions URL and `typesafe/jev-1.14`); env vars only override them.
+  The API key is never defaulted: if it is missing the classifier denies without any network call.
   When enabled, task name/criteria are sent to that endpoint. Kimi stays a worker only, never the classifier.
 - The broker network is `internal` and publishes no ports. Hermes is not on it.
 - Limit: the proxy's `CONTAINERS=1` lets GET inspect any container; the broker's allowlist and sanitizing are what restrict that.

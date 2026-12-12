@@ -1,4 +1,5 @@
 import type { Decision, PolicyResult } from "./policy.ts";
+import { CLASSIFIER_DEFAULT_MODEL, CLASSIFIER_DEFAULT_URL } from "./classifier-config.ts";
 
 // OPTIONAL, advice-only. Off unless CLASSIFIER_ENABLED === "true". It can only tighten a
 // decision (deny/queue), never grant. Any error, timeout or bad output fails closed.
@@ -34,14 +35,16 @@ export async function classify(
   cfg: ClassifierConfig,
 ): Promise<Decision | "skipped"> {
   if (cfg.enabled !== "true") return "skipped"; // no network call
-  // Not fully configured: refuse to classify, no network call. No default url or model.
-  if (!cfg.apiKey || !cfg.url || !cfg.model || !cfg.fetchImpl) return "deny";
+  // The key is a secret and is never defaulted: missing key denies, no network call.
+  if (!cfg.apiKey || !cfg.fetchImpl) return "deny";
+  const url = cfg.url || CLASSIFIER_DEFAULT_URL;
+  const model = cfg.model || CLASSIFIER_DEFAULT_MODEL;
   try {
-    const res = await cfg.fetchImpl(cfg.url, {
+    const res = await cfg.fetchImpl(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: cfg.model,
+        model,
         state: { name: task.name, criteria: task.criteria },
         questions: QUESTIONS,
         provider: { zdr: true, data_collection: "deny" },

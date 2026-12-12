@@ -110,15 +110,23 @@ describe("classifier", () => {
     expect(await classify(task, { ...full, apiKey: undefined, fetchImpl: noKey as never })).toBe("deny");
     expect(noKey).not.toHaveBeenCalled();
   });
-  it("denies and makes no call when model is missing", async () => {
-    const f = vi.fn();
-    expect(await classify(task, { ...full, model: undefined, fetchImpl: f as never })).toBe("deny");
-    expect(f).not.toHaveBeenCalled();
+  it("uses the code defaults for url and model when env leaves them unset or empty", async () => {
+    const f = vi.fn(async () => ({ ok: true, json: async () => ({ answers: { route: { type: "choice", choice: "allow" } } }) }));
+    expect(await classify(task, { enabled: "true", apiKey: "k", fetchImpl: f as never })).toBe("allow");
+    expect(await classify(task, { ...full, url: "", model: "", fetchImpl: f as never })).toBe("allow");
+    for (const [url, init] of f.mock.calls as unknown as [string, { body: string }][]) {
+      expect(url).toBe("https://openrouter.ai/api/alpha/decisions");
+      expect(JSON.parse(init.body).model).toBe("typesafe/jev-1.14");
+    }
   });
-  it("denies and makes no call when url is missing", async () => {
+  it("a missing key denies with no network call, even with default url and model", async () => {
     const f = vi.fn();
-    expect(await classify(task, { ...full, url: undefined, fetchImpl: f as never })).toBe("deny");
+    const g = vi.spyOn(globalThis, "fetch");
+    expect(await classify(task, { enabled: "true", fetchImpl: f as never })).toBe("deny");
+    expect(await classify(task, { enabled: "true", apiKey: "", fetchImpl: f as never })).toBe("deny");
     expect(f).not.toHaveBeenCalled();
+    expect(g).not.toHaveBeenCalled();
+    g.mockRestore();
   });
   it("sends the configured url and model with Decisions request shape", async () => {
     const f = vi.fn(async () => ({ ok: true, json: async () => ({ answers: { route: { type: "choice", choice: "allow" } } }) }));
