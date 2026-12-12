@@ -29,8 +29,15 @@ if ($before -eq $after) { Write-Host "Already at origin/main ($($after.Substring
 else { Write-Host "Updated $($before.Substring(0,7)) -> $($after.Substring(0,7)):"; git log --oneline "$before..$after" }
 
 Write-Host "Rebuilding and restarting containers..."
-docker compose up -d --build pi orchestrator
-if ($LASTEXITCODE -ne 0) { throw "docker compose up (pi, orchestrator) failed" }
+docker compose up -d --build pi
+if ($LASTEXITCODE -ne 0) { throw "docker compose up (pi) failed" }
+# The orchestrator joins the broker network (broker/docker-compose.orchestrator.yml) when the
+# broker stack is up; without the override it would drop off that network.
+$orchFiles = @('-f', 'docker-compose.yml')
+docker network inspect agent-broker_broker-internal *> $null
+if ($LASTEXITCODE -eq 0) { $orchFiles += @('-f', 'broker/docker-compose.orchestrator.yml'); Write-Host "Broker network found: orchestrator joins it." }
+docker compose @orchFiles up -d --build orchestrator
+if ($LASTEXITCODE -ne 0) { throw "docker compose up (orchestrator) failed" }
 docker compose up -d --force-recreate hermes-seed
 if ($LASTEXITCODE -ne 0) { throw "hermes-seed failed" }
 docker compose up -d hermes

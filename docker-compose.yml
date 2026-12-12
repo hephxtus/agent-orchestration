@@ -16,11 +16,13 @@ services:
     # Copies config.yaml into the volume (Hermes rewrites it at startup, so it must stay
     # writable; it is overwritten from this repo on every deploy). SOUL.md and route-mcp.mjs are
     # bind-mounted read-only into the hermes service instead, so Hermes cannot change them.
+    # Never delete those two paths here: they are the mount points, and removing them while
+    # Hermes runs leaves it with no SOUL.md.
     image: busybox:1.37
     volumes:
       - ./hermes/config.yaml:/seed/config.yaml:ro
       - hermes-data:/opt/data
-    command: ["sh", "-c", "rm -f /opt/data/SOUL.md /opt/data/route-mcp.mjs; cp /seed/config.yaml /opt/data/config.yaml && chown 10000:10000 /opt/data/config.yaml && chmod 640 /opt/data/config.yaml"]
+    command: ["sh", "-c", "touch /opt/data/SOUL.md /opt/data/route-mcp.mjs; cp /seed/config.yaml /opt/data/config.yaml && chown 10000:10000 /opt/data/config.yaml && chmod 640 /opt/data/config.yaml"]
     restart: "no"
 
   hermes:
