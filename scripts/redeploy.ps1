@@ -1,0 +1,48 @@
+# Redeploy the agent stack on Olympus from the latest main.
+#
+# Run from anywhere after merging a PR (e.g. one pi opened to change Hermes or pi):
+#   powershell -ExecutionPolicy Bypass -File C:\Users\Joe\code\agent-orchestration\scripts\redeploy.ps1
+#
+# It fast-forwards this checkout to origin/main (refusing if you have local changes or local
+# commits), rebuilds pi and the orchestrator, reseeds Hermes's read-only config and SOUL,
+# restarts Hermes, and asks Hermes to rebuild every session's stored system prompt.
+# Nothing is exposed outside Olympus. It never reads or prints .env.
+
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+Set-Location $repo
+
+Write-Host "Fetching origin/main..."
+git fetch origin main
+if ($LASTEXITCODE -ne 0) { throw "git fetch failed" }
+
+$branch = (git rev-parse --abbrev-ref HEAD).Trim()
+if ($branch -ne 'main') { throw "This checkout is on '$branch', not main. Switch to main first." }
+$dirty = git status --porcelain --untracked-files=no
+if ($dirty) { throw "This checkout has uncommitted changes to tracked files. Commit or stash them first:`n$dirty" }
+
+$before = (git rev-parse HEAD).Trim()
+git merge --ff-only origin/main
+if ($LASTEXITCODE -ne 0) { throw "main has local commits that aren't on origin/main; push or reconcile them first." }
+$after = (git rev-parse HEAD).Trim()
+if ($before -eq $after) { Write-Host "Already at origin/main ($($after.Substring(0,7))); redeploying anyway." }
+else { Write-Host "Updated $($before.Substring(0,7)) -> $($after.Substring(0,7)):"; git log --oneline "$before..$after" }
+
+Write-Host "Rebuilding and restarting containers..."
+docker compose up -d --build pi orchestrator
+if ($LASTEXITCODE -ne 0) { throw "docker compose up (pi, orchestrator) failed" }
+docker compose up -d --force-recreate hermes-seed
+if ($LASTEXITCODE -ne 0) { throw "hermes-seed failed" }
+docker compose up -d hermes
+docker restart agent-hermes | Out-Null
+
+Write-Host "Waiting for Hermes..."
+$ok = $false
+for ($i = 0; $i -lt 60; $i++) {
+  try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 http://127.0.0.1:8642/health | Out-Null; $ok = $true; break } catch { Start-Sleep -Seconds 2 }
+}
+if (-not $ok) { throw "Hermes didn't come back healthy; check 'docker logs agent-hermes'." }
+docker exec agent-hermes /opt/hermes/.venv/bin/hermes sessions refresh-prompts | Out-Null
+
+docker compose ps --format "table {{.Name}}\t{{.Status}}"
+Write-Host "Redeployed $((git rev-parse --short HEAD).Trim())."

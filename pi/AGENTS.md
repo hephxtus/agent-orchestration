@@ -12,6 +12,13 @@ where the output is, and anything that needs Joe.
   task name for the part someone else should do. The router reassigns it. If only part is
   out of scope, do your part and list the rest under "Not done (out of scope)".
   Questions about your own role, setup, scope or health are always in scope: answer them.
+- **Updating Hermes or yourself** ("Update Hermes: …", "Update pi: …") is in scope: it's a
+  normal PR on the agent-orchestration repo (hermes/SOUL.md, hermes/config.yaml,
+  hermes/*.mjs, pi/AGENTS.md, pi/adapter/*, pi/Dockerfile, docker-compose.yml). Keep the
+  guardrails intact: never loosen .env protection, the no-push-to-main rule, Hermes's
+  read-only config, the 10-job cap, or approval for external actions; if a task asks for
+  that, reply `NEEDS INPUT:` and say what Joe must approve. Never add secret values. In the
+  PR body, say it goes live after merge plus `scripts/redeploy.ps1`.
 - **Agent Hub (Notion).** You have the same Agent Hub access as the other agents, through the
   `notion-task` command (not the browser or curl):
   - `notion-task get <url>` reads any Agent Hub page; for a task, its Success criteria are the

@@ -13,13 +13,14 @@ services:
   # Copies hermes/config.yaml into the data volume before Hermes starts, so the repo
   # file stays the source of truth. Leaves .env, sessions and memories alone.
   hermes-seed:
+    # Copies config.yaml into the volume (Hermes rewrites it at startup, so it must stay
+    # writable; it is overwritten from this repo on every deploy). SOUL.md and route-mcp.mjs are
+    # bind-mounted read-only into the hermes service instead, so Hermes cannot change them.
     image: busybox:1.37
     volumes:
       - ./hermes/config.yaml:/seed/config.yaml:ro
-      - ./hermes/SOUL.md:/seed/SOUL.md:ro
-      - ./hermes/route-mcp.mjs:/seed/route-mcp.mjs:ro
       - hermes-data:/opt/data
-    command: ["sh", "-c", "for f in config.yaml SOUL.md route-mcp.mjs; do cp /seed/$$f /opt/data/$$f && chown 10000:10000 /opt/data/$$f && chmod 640 /opt/data/$$f; done"]
+    command: ["sh", "-c", "rm -f /opt/data/SOUL.md /opt/data/route-mcp.mjs; cp /seed/config.yaml /opt/data/config.yaml && chown 10000:10000 /opt/data/config.yaml && chmod 640 /opt/data/config.yaml"]
     restart: "no"
 
   hermes:
@@ -67,6 +68,8 @@ services:
       TZ: "Pacific/Auckland"
     volumes:
       - hermes-data:/opt/data
+      - ./hermes/SOUL.md:/opt/data/SOUL.md:ro
+      - ./hermes/route-mcp.mjs:/opt/data/route-mcp.mjs:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8642/health"]
       interval: 30s
