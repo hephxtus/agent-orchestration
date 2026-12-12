@@ -30,6 +30,7 @@ export function agent(over: Partial<Agent> & { id: string; name: string }): Agen
     typicalResponse: "Minutes",
     dataAllowed: "No personal data",
     goodAt: "",
+    notFor: "",
     canReach: "",
     notes: "",
     ...over,

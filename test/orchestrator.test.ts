@@ -290,3 +290,52 @@ describe("A2A agents that take minutes", () => {
     expect(t.result).toBe("agent's own answer");
   });
 });
+
+describe("scope", () => {
+  it("reroutes an out-of-scope rejection to another agent instead of retrying it", async () => {
+    const pi = agent({ id: "pi", name: "My pi agent", wakeMethod: "Webhook", dataAllowed: "Anything", goodAt: "coding" });
+    const dot = agent({ id: "dot", name: "ChatGPT Dot", goodAt: "research, comparisons" });
+    const hub = new FakeHub([pi, dot]);
+    const f = (async (_u: any, init: any) => {
+      const body = JSON.parse(init.body);
+      if (body.method === "SendMessage") return new Response(JSON.stringify({ jsonrpc: "2.0", result: { task: { id: "p1", status: { state: "TASK_STATE_WORKING" } } } }), { status: 200 });
+      return new Response(JSON.stringify({ jsonrpc: "2.0", result: { id: "p1", status: { state: "TASK_STATE_REJECTED", message: { parts: [{ text: "OUT OF SCOPE: this is research, not code" }] } } } }), { status: 200 });
+    }) as typeof fetch;
+    const o = new Orchestrator({
+      hub, store: new MemoryStateStore(), notifier: { send: async () => {} },
+      config: config({ maxAttempts: 3, agentWake: { "My pi agent": { adapter: "a2a", url: "http://pi:8650/" }, "ChatGPT Dot": { adapter: "schedule" } } }),
+      wake: { env: {}, fetch: f }, jev: null, refiner: null,
+    });
+    hub.tasks.set("t1", task({ name: "coding question" }));
+    await o.tick(); // routed to pi (fallback scorer), woken
+    expect(hub.tasks.get("t1")!.agentIds).toEqual(["pi"]);
+    await o.tick(); // poll: rejected -> Blocked + OUT OF SCOPE result
+    const parent = hub.tasks.get("t1")!;
+    expect(parent.outcome).toBe("Blocked");
+    await o.tick(); // reroute (not retry) -> child
+    expect(parent.subTaskIds).toHaveLength(1);
+    await o.tick(); // child routed, pi excluded
+    expect(hub.tasks.get(parent.subTaskIds[0]!)!.agentIds).toEqual(["dot"]);
+  });
+
+  it("flags work an agent started without the orchestrator assigning it", async () => {
+    const hub = new FakeHub([agent({ id: "dot", name: "ChatGPT Dot" })]);
+    const sent: string[] = [];
+    const o = new Orchestrator({
+      hub, store: new MemoryStateStore(), notifier: { send: async (m) => void sent.push(m) },
+      config: config(), wake: { env: {}, fetch }, jev: null, refiner: null,
+    });
+    hub.tasks.set("t1", task({ status: "In progress", agentIds: ["dot"] }));
+    await o.tick();
+    await o.tick();
+    expect(sent.filter((m) => m.includes("never assigned"))).toHaveLength(1);
+    expect(hub.logs.some((l) => l.startsWith("Unrouted work"))).toBe(true);
+  });
+
+  it("tells Jev what each agent is not for", async () => {
+    const { buildQuestions } = await import("../src/classify.ts");
+    const q: any = buildQuestions([agent({ id: "a", name: "A", notFor: "booking travel" }), agent({ id: "b", name: "B" })]);
+    expect(q.agent.criteria.agent_0).toContain("Not for (never pick it for these): booking travel");
+    expect(q.agent.criteria.agent_1).not.toContain("Not for");
+  });
+});

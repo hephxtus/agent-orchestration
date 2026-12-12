@@ -96,6 +96,12 @@ export function scoreAgents(task: Task, agents: Agent[], opts: RouteOptions): Sc
       score += 0.5;
       reasons.push("wakes instantly");
     }
+    let notFor = 0;
+    for (const t of tokens(agent.notFor)) if (taskTokens.has(t)) notFor++;
+    if (notFor) {
+      score -= notFor * 3;
+      reasons.push(`${notFor} out-of-scope match${notFor > 1 ? "es" : ""}`);
+    }
     if (!agent.goodAt) {
       score -= 1; // unknown capabilities: only pick when nothing better fits
       reasons.push("capabilities not described");

@@ -48,6 +48,7 @@ export class Orchestrator {
 
     const report: { task: string; action: Action }[] = [];
     for (const task of tasks) {
+      if (!this.d.config.dryRun) await this.checkUnassignedWork(task).catch((err) => console.error("[orchestrator] backstop check failed:", err));
       const action = this.decideFor(task);
       report.push({ task: label(task), action });
       if (action.kind === "none" || this.d.config.dryRun) continue;
@@ -259,6 +260,25 @@ export class Orchestrator {
       // sees the Outcome and runs the feedback loop as for any other agent.
       await hub.writeResult(task.id, res.result.text, res.result.outcome);
     }
+  }
+
+  /**
+   * Backstop: only the orchestrator assigns agents and wakes them. A task that is
+   * Claimed / In progress with an agent we never woke means something bypassed routing
+   * (an agent picking up or assigning work itself). Flag it once to Joe; don't touch it.
+   */
+  private async checkUnassignedWork(task: Task): Promise<void> {
+    const s = this.d.store.state;
+    if (!["Claimed", "In progress"].includes(task.status)) return;
+    const agentId = task.agentIds[0];
+    if (!agentId || s.flagged[task.id] || s.handled[task.id]) return;
+    if (s.woken[task.id]?.agentId === agentId) return;
+    s.flagged[task.id] = this.now().toISOString();
+    const agent = this.agentsById.get(agentId);
+    const who = agent?.name ?? "an unknown agent";
+    const why = `${label(task)} is ${task.status} with ${who}, but the orchestrator never assigned or woke it.`;
+    await this.d.hub.log({ title: `Unrouted work on ${label(task)}`, kind: "Error", details: why, taskId: task.id, agentId });
+    await this.d.notifier.send(`Check this: ${why} ${task.url}`);
   }
 
   /** Check A2A tasks agents are running; write finished results back to Notion for them. */

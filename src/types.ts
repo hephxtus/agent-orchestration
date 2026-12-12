@@ -52,6 +52,8 @@ export interface Agent {
   typicalResponse: Latency | null;
   dataAllowed: DataAllowed | null;
   goodAt: string;
+  /** Out of scope: work this agent should not be given (Agents DB "Not for"). */
+  notFor: string;
   canReach: string;
   notes: string;
 }

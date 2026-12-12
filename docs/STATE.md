@@ -20,6 +20,16 @@
   - Jev API error / no OpenRouter key → the old keyword scorer in `router.ts` picks.
   - Work kind + difficulty go to agents in the wake metadata (`routing`), with an optional
     per-agent `models` map in `agents.config.json` choosing the model tier.
+- **Wakes:** each task is woken once. The wake is recorded before it's sent, a timeout counts
+  as "running", and woken tasks go to Status Claimed (schedule-only agents stay Queued so
+  their queue view still shows them). A2A wakes are non-blocking; the orchestrator polls
+  GetTask each tick and writes Result/Outcome back for agents without Notion access (pi).
+- **Scope:** Agents DB "Not for" is shown to Jev ("never pick it for these") and penalised
+  in the fallback scorer. A Result starting "OUT OF SCOPE:" (or A2A TASK_STATE_REJECTED,
+  mapped to Outcome Blocked) reroutes to a different agent within the hop limit, never a
+  retry on the same one.
+- **Backstop:** a task Claimed / In progress with an agent the orchestrator never woke is
+  flagged once to Joe (Agent Log Error + Discord); the orchestrator doesn't touch it.
   Checked live 2026-12-12: code task → pi, research → ChatGPT Dot, summary → Claude Duet,
   "deploy to prod and email customers" → held for approval.
 - `wake.ts`: adapters `schedule` (no-op), `webhook`, `a2a` (v1.0 JSON-RPC SendMessage),

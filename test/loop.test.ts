@@ -50,3 +50,10 @@ describe("feedback loop", () => {
     expect(decide(task({ hopCount: 3 }), ctx()).kind).toBe("escalate");
   });
 });
+
+describe("out of scope", () => {
+  it("reroutes instead of retrying, and escalates at the hop limit", () => {
+    expect(decide(task({ outcome: "Failed", result: "OUT OF SCOPE: not code", attempts: 0 }), ctx()).kind).toBe("reroute");
+    expect(decide(task({ outcome: "Blocked", result: "out of scope: not code", hopCount: 2 }), ctx()).kind).toBe("escalate");
+  });
+});

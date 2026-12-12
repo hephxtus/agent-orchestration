@@ -45,6 +45,7 @@ export function toAgent(page: PageLike): Agent {
     typicalResponse: sel(p["Typical response"]) as Agent["typicalResponse"],
     dataAllowed: sel(p["Data allowed"]) as Agent["dataAllowed"],
     goodAt: text(p["Good at"]),
+    notFor: text(p["Not for"]),
     canReach: text(p["Can reach"]),
     notes: text(p["Notes"]),
   };

@@ -82,11 +82,11 @@ export function buildQuestions(candidates: Agent[]): Record<string, Question> {
   if (candidates.length > 1) {
     q.agent = {
       type: "choice",
-      instructions: "Which agent is best placed to do this task well?",
+      instructions: "Which agent is best placed to do this task well? Never pick an agent whose 'Not for' covers this task.",
       criteria: Object.fromEntries(
         candidates.map((a, i) => [
           agentKey(i),
-          `${a.name}. Good at: ${a.goodAt || "not described"}. Can reach: ${a.canReach || "not described"}. Responds in: ${a.typicalResponse ?? "unknown"}.`,
+          `${a.name}. Good at: ${a.goodAt || "not described"}.${a.notFor ? ` Not for (never pick it for these): ${a.notFor}.` : ""} Can reach: ${a.canReach || "not described"}. Responds in: ${a.typicalResponse ?? "unknown"}.`,
         ]),
       ),
     };

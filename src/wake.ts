@@ -214,6 +214,11 @@ function normalizeOutcome(s: string): Outcome {
 
 // ---------- A2A task polling ----------
 
+/** Agents mark out-of-scope work with a Result starting "OUT OF SCOPE:". */
+export function isOutOfScope(result: string): boolean {
+  return /^\s*OUT OF SCOPE\b/i.test(result);
+}
+
 export type A2APoll =
   | { done: false }
   | { done: true; text: string; outcome: Outcome };
@@ -247,8 +252,10 @@ export async function pollA2ATask(cfg: AgentWakeConfig, a2aTaskId: string, deps:
     case "TASK_STATE_INPUT_REQUIRED":
     case "TASK_STATE_AUTH_REQUIRED":
       return { done: true, text: text || "The agent needs input.", outcome: "Needs input" };
-    case "TASK_STATE_FAILED":
     case "TASK_STATE_REJECTED":
+      // The agent declined the task as out of its scope: reroute, don't retry it there.
+      return { done: true, text: isOutOfScope(text) ? text : `OUT OF SCOPE: ${text || "rejected by the agent"}`, outcome: "Blocked" };
+    case "TASK_STATE_FAILED":
     case "TASK_STATE_CANCELED":
       return { done: true, text: text || `The agent reported ${state}.`, outcome: "Failed" };
     default:

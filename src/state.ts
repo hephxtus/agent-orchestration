@@ -22,9 +22,11 @@ export interface State {
   hints: Record<string, { workKind: string | null; difficulty: string | null }>;
   /** taskId -> A2A task the agent is running for it, polled with GetTask */
   a2a: Record<string, { agentName: string; a2aTaskId: string; since: string }>;
+  /** taskIds flagged as worked on by an agent the orchestrator never woke */
+  flagged: Record<string, string>;
 }
 
-const EMPTY: State = { lastPoll: null, woken: {}, handled: {}, exclude: {}, approvalNotified: {}, refinements: {}, riskFlagged: {}, splits: {}, hints: {}, a2a: {} };
+const EMPTY: State = { lastPoll: null, woken: {}, handled: {}, exclude: {}, approvalNotified: {}, refinements: {}, riskFlagged: {}, splits: {}, hints: {}, a2a: {}, flagged: {} };
 
 export class StateStore {
   state: State;

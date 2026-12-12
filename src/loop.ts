@@ -39,6 +39,11 @@ export function decide(task: Task, ctx: LoopContext): Action {
 
   // 1. Agent has reported back.
   if (task.outcome && ACTIVE.includes(task.status)) {
+    // Out of scope: never retry with the same agent; try another (within the hop limit).
+    if ((task.outcome === "Blocked" || task.outcome === "Failed") && /^\s*OUT OF SCOPE\b/i.test(task.result)) {
+      if (task.hopCount + 1 >= ctx.hopLimit) return { kind: "escalate", why: `out of scope for that agent and hop limit (${ctx.hopLimit}) reached` };
+      return { kind: "reroute", why: "agent says the task is out of its scope" };
+    }
     switch (task.outcome) {
       case "Done":
         return { kind: "set-status", status: "Done", notify: true, why: "agent reported Done" };
