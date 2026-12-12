@@ -29,6 +29,9 @@ result, and loops until the task is done, needs Joe, or hits the hop limit.
 - Runtime: Node 22 + TypeScript on Joe's Windows PC "Olympus". No Python on the machine.
 - Secrets in `.env` only (Notion token, Discord bot token, agent webhook secrets). Never
   commit them; keep `.env.example` up to date with names only.
+- **Never read `.env` directly** (no Read, cat, type, grep, Get-Content, or opening it).
+  Joe fills it in himself. Code loads it at runtime; to check a variable is set, test for
+  presence only, never print its value. `.claude/settings.json` denies reads of it.
 - Propose a plan to Joe before large changes. Ask before pushing to `main` once others
   depend on it, before creating remotes, and before opening PRs.
 - Keep docs/STATE.md current when something lands.
