@@ -4,6 +4,7 @@ import { makeNotifier } from "./notify.ts";
 import { StateStore } from "./state.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { makeDecideClient } from "./decide.ts";
+import { throttleDecideClient } from "./throttle.ts";
 import { makeHermesRefiner } from "./refine.ts";
 import { makeRouteServer } from "./server.ts";
 
@@ -18,7 +19,12 @@ const orchestrator = new Orchestrator({
   notifier: makeNotifier(dryRun ? null : config.discordWebhookUrl),
   store: new StateStore(config.stateFile),
   wake: { env: process.env, fetch },
-  jev: config.openRouterApiKey ? makeDecideClient({ apiKey: config.openRouterApiKey, model: config.jevModel }) : null,
+  jev: config.openRouterApiKey
+    ? throttleDecideClient(makeDecideClient({ apiKey: config.openRouterApiKey, model: config.jevModel }), {
+        maxConcurrent: config.jevMaxConcurrent,
+        minTimeMs: config.jevMinTimeMs,
+      })
+    : null,
   refiner: config.agentWake[config.refinerAgent]?.adapter === "a2a"
     ? makeHermesRefiner(config.agentWake[config.refinerAgent]!, process.env)
     : null,

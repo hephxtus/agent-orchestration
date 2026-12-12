@@ -30,6 +30,10 @@ export interface Config {
   openRouterApiKey: string | null;
   jevModel: string;
   jevMinConfidence: number;
+  /** Max Jev calls in flight at once (JEV_MAX_CONCURRENT). */
+  jevMaxConcurrent: number;
+  /** Min ms between Jev call starts (JEV_MIN_TIME_MS). */
+  jevMinTimeMs: number;
   maxRefinements: number;
   /** Agents DB name of the agent that refines or splits unclear tasks. */
   refinerAgent: string;
@@ -73,6 +77,8 @@ export function loadConfig(opts: { dryRun?: boolean } = {}): Config {
     openRouterApiKey: process.env.OPENROUTER_API_KEY || null,
     jevModel: process.env.JEV_MODEL ?? "typesafe/jev-1.14",
     jevMinConfidence: Number(process.env.JEV_MIN_CONFIDENCE ?? "0.6"),
+    jevMaxConcurrent: int("JEV_MAX_CONCURRENT", 2),
+    jevMinTimeMs: int("JEV_MIN_TIME_MS", 250),
     maxRefinements: int("MAX_REFINEMENTS", 3),
     refinerAgent: process.env.REFINER_AGENT ?? "Hermes",
     agentWake: loadAgentWakeConfig(),

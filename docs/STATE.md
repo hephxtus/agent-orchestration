@@ -17,6 +17,8 @@
     (`refine.ts`, synchronous A2A) to rewrite, split into sub-tasks, or ask Joe a question.
     After `MAX_REFINEMENTS` (3) rounds across the chain → Joe. Split parents settle when all
     sub-tasks finish.
+  - Jev calls go through a Bottleneck limiter (`throttle.ts`): at most `JEV_MAX_CONCURRENT`
+    (2) in flight, starts spaced by `JEV_MIN_TIME_MS` (250). Excess calls queue.
   - Jev API error / no OpenRouter key → the old keyword scorer in `router.ts` picks.
   - Work kind + difficulty go to agents in the wake metadata (`routing`), with an optional
     per-agent `models` map in `agents.config.json` choosing the model tier.
