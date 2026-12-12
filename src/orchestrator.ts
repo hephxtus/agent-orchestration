@@ -75,6 +75,9 @@ export class Orchestrator {
     const { hub, store } = this.d;
     if (!this.d.config.dryRun) await this.checkUnassignedWork(task).catch((err) => console.error("[orchestrator] backstop check failed:", err));
     const action = this.decideFor(task);
+    if (action.kind === "none" && action.why === "approval pending" && !this.d.config.dryRun) {
+      await this.remindApproval(task).catch((err) => console.error("[orchestrator] approval reminder failed:", err));
+    }
     if (action.kind === "none" || this.d.config.dryRun) return action;
     try {
       await this.apply(task, action, agents);
@@ -92,6 +95,7 @@ export class Orchestrator {
     const agents = await hub.agents();
     this.agentsById = new Map(agents.map((a) => [a.id, a]));
 
+    if (!this.d.config.dryRun) await this.d.notifier.flush?.().catch(() => {});
     if (!this.d.config.dryRun) await this.pollRunning();
     if (!this.d.config.dryRun) await this.healthSweep().catch((err) => console.error("[orchestrator] health sweep failed:", err));
 
@@ -402,7 +406,8 @@ export class Orchestrator {
       s.approvalNotified[task.id] = at;
       await hub.updateTask(task.id, { needsApproval: true });
       await hub.log({ title: `Held ${label(task)} for approval`, kind: "Finding", details: `Restart of ${what} requested. Restarts always need Joe's approval.`, taskId: task.id });
-      await this.tell(task, `Approval needed to restart ${what} (${label(task)}). ${this.howToApprove(task)} ${task.url}`);
+      const self = services.includes("hermes") ? " Restarting Hermes drops its current chats." : "";
+      await this.tell(task, `Approval needed: restart ${what} (#${task.taskId ?? "?"}). ${this.howToApprove(task)}${self} ${task.url}`);
       return;
     }
     if (!broker) return this.escalate(task, `can't restart ${what}: the orchestrator isn't connected to the broker`);
@@ -442,6 +447,19 @@ export class Orchestrator {
     this.d.store.save();
     await this.noticeHermes({ ...task, result: text }, ok ? "Done" : "Failed", ok ? "Done" : "Failed");
     await this.tell(task, `${text} ${task.url}`, ok ? "Done" : "Needs input");
+  }
+
+  /** One reminder if Joe hasn't answered an approval request after 15 minutes (it may not have reached him). */
+  private async remindApproval(task: Task): Promise<void> {
+    const s = this.d.store.state;
+    const asked = s.approvalNotified[task.id];
+    if (!asked || s.approvalReminded[task.id]) return;
+    if (this.now().getTime() - new Date(asked).getTime() < 15 * 60_000) return;
+    s.approvalReminded[task.id] = this.now().toISOString();
+    this.d.store.save();
+    const restart = restartTargets(task.name);
+    const what = restart.length ? `restart ${restart.join(", ")}` : label(task);
+    await this.d.notifier.send(`Still waiting for your approval: ${what} (#${task.taskId ?? "?"}). ${this.howToApprove(task)} ${task.url}`);
   }
 
   private howToApprove(task: Task): string {

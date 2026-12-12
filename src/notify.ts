@@ -6,6 +6,8 @@ import { createHmac } from "node:crypto";
  */
 export interface Notifier {
   send(message: string): Promise<void>;
+  /** Retry messages that couldn't be delivered yet (e.g. Hermes restarting). Called every tick. */
+  flush?(): Promise<void>;
 }
 
 export interface NotifierOptions {
@@ -60,11 +62,31 @@ export function makeNotifier(opts: NotifierOptions | string | null, legacyFetch?
     if (!res.ok) console.error(`[notify] Discord webhook returned HTTP ${res.status}`);
   }
 
+  // Undelivered messages, retried each tick for up to an hour (Hermes may be restarting).
+  const outbox: { message: string; since: number }[] = [];
+
+  async function deliver(message: string): Promise<boolean> {
+    if (await viaHermes(message)) return true;
+    if (!o.discordWebhookUrl) return false;
+    await viaDiscord(message).catch((err) => console.error("[notify] Discord webhook failed:", String(err)));
+    return true;
+  }
+
   return {
     async send(message: string) {
       console.log(`[notify] ${message}`);
-      if (await viaHermes(message)) return;
-      await viaDiscord(message).catch((err) => console.error("[notify] Discord webhook failed:", String(err)));
+      if (!o.hermesNotifyUrl && !o.discordWebhookUrl) return;
+      if (!(await deliver(message))) outbox.push({ message, since: now() });
+    },
+    async flush() {
+      const pending = outbox.splice(0);
+      for (const item of pending) {
+        if (now() - item.since > 3600) {
+          console.error(`[notify] gave up delivering: ${item.message.slice(0, 80)}`);
+          continue;
+        }
+        if (!(await deliver(item.message))) outbox.push(item);
+      }
     },
   };
 }

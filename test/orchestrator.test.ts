@@ -526,7 +526,7 @@ describe("restart tasks", () => {
     expect(restarts.map((r) => r.service)).toEqual(["hermes", "pi", "orchestrator"]);
     expect(t.status).toBe("Done");
     expect(t.result).toContain("pi: restarted, healthy");
-    expect(sent.join("\n")).toContain("Approval needed to restart hermes, pi, orchestrator");
+    expect(sent.join("\n")).toContain("Approval needed: restart hermes, pi, orchestrator");
     await o.tick();
     expect(restarts).toHaveLength(3); // done once
   });
@@ -629,5 +629,29 @@ describe("Hermes hears about every finished task", () => {
     hub.tasks.set("t1", task({ name: "late", status: "Claimed", agentIds: ["dot"], deadline: "2000-01-01" }));
     await o.tick();
     expect(notices).toContain("late:Expired");
+  });
+});
+
+describe("approval reminders", () => {
+  it("reminds Joe once if an approval request goes unanswered for 15 minutes", async () => {
+    const hub = new FakeHub([agent({ id: "pi", name: "My pi agent", wakeMethod: "Webhook" })]);
+    const sent: string[] = [];
+    let now = new Date("2026-12-12T09:00:00Z");
+    const o = new Orchestrator({
+      hub, store: new MemoryStateStore(), notifier: { send: async (m) => void sent.push(m) },
+      config: config({ agentWake: { "My pi agent": { adapter: "a2a", url: "http://pi:8650/" } } }),
+      wake: { env: {}, fetch }, jev: null, refiner: null, now: () => now,
+      broker: { health: async () => ({ ok: true, info: { running: true, health: "healthy" } }), restart: async () => ({ ok: true }) },
+    });
+    hub.tasks.set("t81", task({ id: "t81", taskId: 81, name: "Restart the containers" }));
+    await o.tick();
+    expect(sent.filter((m) => m.startsWith("Approval needed: restart hermes, pi, orchestrator (#81)"))).toHaveLength(1);
+    now = new Date("2026-12-12T09:10:00Z");
+    await o.tick();
+    expect(sent.some((m) => m.startsWith("Still waiting"))).toBe(false);
+    now = new Date("2026-12-12T09:20:00Z");
+    await o.tick();
+    await o.tick();
+    expect(sent.filter((m) => m.startsWith("Still waiting for your approval: restart hermes, pi, orchestrator (#81)"))).toHaveLength(1);
   });
 });

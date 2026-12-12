@@ -39,3 +39,23 @@ describe("notifier via Hermes", () => {
   });
 });
 
+
+describe("notifier outbox", () => {
+  it("keeps a message Hermes couldn't take and delivers it later", async () => {
+    let up = false;
+    const got: string[] = [];
+    const f = (async (_u: any, init: any) => {
+      if (!up) return new Response("", { status: 503 });
+      got.push(JSON.parse(init.body).message);
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    const n = makeNotifier({ hermesNotifyUrl: "http://hermes:8644/webhooks/notify", hermesWebhookSecret: "s", fetch: f, now: () => 1700000000 });
+    await n.send("Approval needed: restart pi (#81)");
+    expect(got).toEqual([]);
+    up = true;
+    await n.flush!();
+    expect(got).toEqual(["Approval needed: restart pi (#81)"]);
+    await n.flush!();
+    expect(got).toHaveLength(1);
+  });
+});
