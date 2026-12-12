@@ -1,0 +1,5 @@
+{
+  "Claude Duet": { "adapter": "schedule" },
+  "Meta Muse": { "adapter": "schedule" },
+  "ChatGPT Dot": { "adapter": "schedule" }
+}

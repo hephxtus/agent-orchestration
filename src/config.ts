@@ -1,0 +1,71 @@
+﻿import { readFileSync, existsSync } from "node:fs";
+import { resolve } from "node:path";
+
+/** Per-agent wake settings. Lives in agents.config.json (no secrets: only env var NAMES). */
+export interface AgentWakeConfig {
+  /** Overrides the Agents DB "Wake method" for how we actually wake it. */
+  adapter: "webhook" | "a2a" | "claude-fire" | "claude-cli" | "schedule";
+  url?: string;
+  /** Name of the env var holding a bearer token / secret for this agent. */
+  tokenEnv?: string;
+  /** claude-cli only: extra CLI args, e.g. ["--model", "sonnet"]. */
+  args?: string[];
+  /** claude-cli only: max seconds before the run is killed. */
+  timeoutSec?: number;
+}
+
+export interface Config {
+  notionToken: string;
+  tasksDataSourceId: string;
+  agentsDataSourceId: string;
+  logDataSourceId: string;
+  pollIntervalMs: number;
+  hopLimit: number;
+  maxAttempts: number;
+  stateFile: string;
+  discordWebhookUrl: string | null;
+  openRouterApiKey: string | null;
+  routerModel: string;
+  agentWake: Record<string, AgentWakeConfig>;
+  dryRun: boolean;
+}
+
+const DEFAULTS = {
+  // Agent Hub data sources (Notion "collection://" ids).
+  tasks: "434f1b97-e24b-81a6-924c-000b9b05c694",
+  agents: "434f1b97-e24b-81f0-a705-000b5ea63fff",
+  log: "434f1b97-e24b-814c-9a7e-000b3dd735dc",
+};
+
+function int(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const n = Number.parseInt(raw, 10);
+  if (Number.isNaN(n)) throw new Error(`${name} must be an integer`);
+  return n;
+}
+
+export function loadAgentWakeConfig(path = resolve("agents.config.json")): Record<string, AgentWakeConfig> {
+  if (!existsSync(path)) return {};
+  return JSON.parse(readFileSync(path, "utf8")) as Record<string, AgentWakeConfig>;
+}
+
+export function loadConfig(opts: { dryRun?: boolean } = {}): Config {
+  const notionToken = process.env.NOTION_TOKEN ?? "";
+  if (!notionToken) throw new Error("NOTION_TOKEN is not set (add it to .env)");
+  return {
+    notionToken,
+    tasksDataSourceId: process.env.NOTION_TASKS_DS ?? DEFAULTS.tasks,
+    agentsDataSourceId: process.env.NOTION_AGENTS_DS ?? DEFAULTS.agents,
+    logDataSourceId: process.env.NOTION_LOG_DS ?? DEFAULTS.log,
+    pollIntervalMs: int("POLL_INTERVAL_SEC", 45) * 1000,
+    hopLimit: int("HOP_LIMIT", 5),
+    maxAttempts: int("MAX_ATTEMPTS", 2),
+    stateFile: process.env.STATE_FILE ?? resolve("data", "state.json"),
+    discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL || null,
+    openRouterApiKey: process.env.OPENROUTER_API_KEY || null,
+    routerModel: process.env.ROUTER_MODEL ?? "anthropic/claude-haiku-5.5",
+    agentWake: loadAgentWakeConfig(),
+    dryRun: opts.dryRun ?? false,
+  };
+}

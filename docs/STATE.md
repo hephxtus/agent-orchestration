@@ -2,7 +2,27 @@
 
 ## In this repo
 
-Nothing runs yet: docs only (README, CLAUDE.md, this file, PLAN.md).
+**Orchestrator core (src/), built 2026-12-12, tested against a fake Notion only:**
+
+- `notion.ts`: Agent Hub client (data sources API). Reads Agents and open Tasks; the
+  orchestrator only writes Status, Agent, Hop count, Attempts, Claimed at, child tasks and
+  Agent Log entries (its own entries are pre-ticked Handled).
+- `router.ts`: hard filters (personal data vs `Data allowed`, wakeable, not already tried),
+  then score by skill overlap with `Good at` / `Can reach` plus latency. Optional
+  OpenRouter LLM tiebreak when the top two are close. Explanation is logged.
+- `wake.ts`: adapters `schedule` (no-op), `webhook`, `a2a` (JSON-RPC message/send),
+  `claude-fire`, and `claude-cli` (runs headless `claude -p` on Joe's subscription with
+  only `CLAUDE_CODE_OAUTH_TOKEN` passed through, and writes Result/Outcome back).
+- `loop.ts`: pure decision function. Done/Needs input go to Joe; Failed retries then
+  reroutes; Blocked reroutes; retries and reroutes are child tasks; hop limit and
+  deadlines escalate/expire; `Needs my approval` blocks any wake.
+- `orchestrator.ts` + `main.ts`: polling loop (45 s), local state in `data/state.json`,
+  `--once` and `--dry-run` flags. Notifications go to a Discord webhook if set.
+- Which agents can be woken how: `agents.config.json` (see `agents.config.example.json`).
+- Runs as the `orchestrator` service in `docker-compose.yml` (image has the Claude CLI).
+
+**Needed before it runs live:** `NOTION_TOKEN` (a Notion internal integration with access
+to Agent Hub), optionally `DISCORD_WEBHOOK_URL`, and wake entries for Hermes / pi.
 
 ## In Notion: Agent Hub
 

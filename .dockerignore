@@ -1,0 +1,10 @@
+.env
+.env.*
+node_modules
+data
+.git
+.claude
+hermes
+scripts
+test
+docs
