@@ -5,6 +5,7 @@ import { StateStore } from "./state.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { makeDecideClient } from "./decide.ts";
 import { makeHermesRefiner } from "./refine.ts";
+import { makeRouteServer } from "./server.ts";
 
 // Usage: tsx --env-file=.env src/main.ts [--once] [--dry-run]
 const once = process.argv.includes("--once");
@@ -35,6 +36,13 @@ if (once) {
   await runOnce();
 } else {
   console.log(`[orchestrator] polling Agent Hub every ${config.pollIntervalMs / 1000}s`);
+  const routeToken = process.env.ORCHESTRATOR_ROUTE_TOKEN;
+  const routePort = Number(process.env.ROUTE_PORT ?? 8660);
+  if (routeToken && !dryRun) {
+    makeRouteServer(orchestrator, routeToken).listen(routePort, () => console.log(`[orchestrator] POST /route on :${routePort}`));
+  } else if (!routeToken) {
+    console.warn("[orchestrator] ORCHESTRATOR_ROUTE_TOKEN not set: no /route endpoint, polling only");
+  }
   let stopping = false;
   process.on("SIGINT", () => (stopping = true));
   process.on("SIGTERM", () => (stopping = true));

@@ -339,3 +339,27 @@ describe("scope", () => {
     expect(q.agent.criteria.agent_1).not.toContain("Not for");
   });
 });
+
+describe("routeNow", () => {
+  it("routes a task at once and the poll doesn't route or wake it again", async () => {
+    const pi = agent({ id: "pi", name: "My pi agent", wakeMethod: "Webhook", dataAllowed: "Anything", goodAt: "coding" });
+    const hub = new FakeHub([pi]);
+    let sends = 0;
+    const f = (async (_u: any, init: any) => {
+      if (JSON.parse(init.body).method === "SendMessage") sends++;
+      return new Response(JSON.stringify({ jsonrpc: "2.0", result: { task: { id: "p1", status: { state: "TASK_STATE_WORKING" } }, id: "p1", status: { state: "TASK_STATE_WORKING" } } }), { status: 200 });
+    }) as typeof fetch;
+    const o = new Orchestrator({
+      hub, store: new MemoryStateStore(), notifier: { send: async () => {} },
+      config: config({ agentWake: { "My pi agent": { adapter: "a2a", url: "http://pi:8650/" } } }),
+      wake: { env: {}, fetch: f }, jev: null, refiner: null,
+    });
+    hub.tasks.set("t1", task({ name: "Fix the coding bug" }));
+    const [a, b] = await Promise.all([o.routeNow("t1"), o.tick()]);
+    expect(a.action.kind).toBe("route");
+    expect(b.find((r) => r.task.includes("coding"))?.action.kind ?? "none").not.toBe("route");
+    await o.tick();
+    expect(sends).toBe(1);
+    expect(hub.tasks.get("t1")!.status).toBe("Claimed");
+  });
+});

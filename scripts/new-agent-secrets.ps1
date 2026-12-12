@@ -2,7 +2,7 @@
 # missing or empty. Never prints a value. Safe to run more than once.
 $ErrorActionPreference = 'Stop'
 $repoEnv = Join-Path (Split-Path $PSScriptRoot -Parent) '.env'
-$names = 'HERMES_API_SERVER_KEY', 'HERMES_WEBHOOK_SECRET', 'HERMES_A2A_TOKEN', 'PI_A2A_TOKEN', 'PI_WEBHOOK_SECRET'
+$names = 'HERMES_API_SERVER_KEY', 'HERMES_WEBHOOK_SECRET', 'HERMES_A2A_TOKEN', 'PI_A2A_TOKEN', 'PI_WEBHOOK_SECRET', 'ORCHESTRATOR_ROUTE_TOKEN'
 
 $lines = @()
 if (Test-Path $repoEnv) { $lines = @(Get-Content -LiteralPath $repoEnv) }

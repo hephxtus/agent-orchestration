@@ -29,14 +29,55 @@ const label = (t: Task) => (t.taskId ? `#${t.taskId} "${t.name}"` : `"${t.name}"
 
 export class Orchestrator {
   private agentsById = new Map<string, Agent>();
+  /** Ticks and on-demand routing run one at a time, so a task can't be routed twice at once. */
+  private queue: Promise<unknown> = Promise.resolve();
   constructor(private d: Deps) {}
+
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  /**
+   * Act on one task now instead of waiting for the next poll (POST /route). Runs the same
+   * decide/apply step as a tick, serialised with ticks, so the poll then sees it as woken.
+   */
+  routeNow(taskId: string): Promise<{ task: string; action: Action }> {
+    return this.exclusive(async () => {
+      const agents = await this.d.hub.agents();
+      this.agentsById = new Map(agents.map((a) => [a.id, a]));
+      const task = await this.d.hub.getTask(taskId);
+      const action = await this.process(task, agents);
+      return { task: label(task), action };
+    });
+  }
 
   private now() {
     return this.d.now ? this.d.now() : new Date();
   }
 
   /** One pass: load agents and changed tasks, decide and act on each. */
-  async tick(): Promise<{ task: string; action: Action }[]> {
+  tick(): Promise<{ task: string; action: Action }[]> {
+    return this.exclusive(() => this.tickInner());
+  }
+
+  private async process(task: Task, agents: Agent[]): Promise<Action> {
+    const { hub, store } = this.d;
+    if (!this.d.config.dryRun) await this.checkUnassignedWork(task).catch((err) => console.error("[orchestrator] backstop check failed:", err));
+    const action = this.decideFor(task);
+    if (action.kind === "none" || this.d.config.dryRun) return action;
+    try {
+      await this.apply(task, action, agents);
+    } catch (err) {
+      console.error(`[orchestrator] ${label(task)} ${action.kind} failed:`, err);
+      await hub.log({ title: `Orchestrator error on ${label(task)}`, kind: "Error", details: String(err).slice(0, 1500), taskId: task.id }).catch(() => {});
+    }
+    store.save();
+    return action;
+  }
+
+  private async tickInner(): Promise<{ task: string; action: Action }[]> {
     const { hub, store } = this.d;
     const started = this.now();
     const agents = await hub.agents();
@@ -49,17 +90,7 @@ export class Orchestrator {
 
     const report: { task: string; action: Action }[] = [];
     for (const task of tasks) {
-      if (!this.d.config.dryRun) await this.checkUnassignedWork(task).catch((err) => console.error("[orchestrator] backstop check failed:", err));
-      const action = this.decideFor(task);
-      report.push({ task: label(task), action });
-      if (action.kind === "none" || this.d.config.dryRun) continue;
-      try {
-        await this.apply(task, action, agents);
-      } catch (err) {
-        console.error(`[orchestrator] ${label(task)} ${action.kind} failed:`, err);
-        await hub.log({ title: `Orchestrator error on ${label(task)}`, kind: "Error", details: String(err).slice(0, 1500), taskId: task.id }).catch(() => {});
-      }
-      store.save();
+      report.push({ task: label(task), action: await this.process(task, agents) });
     }
     if (!this.d.config.dryRun) {
       store.state.lastPoll = started.toISOString();

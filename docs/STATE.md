@@ -28,6 +28,7 @@
   in the fallback scorer. A Result starting "OUT OF SCOPE:" (or A2A TASK_STATE_REJECTED,
   mapped to Outcome Blocked) reroutes to a different agent within the hop limit, never a
   retry on the same one.
+- **Instant routing:** `POST http://orchestrator:8660/route {"taskId"}` with `Authorization: Bearer $ORCHESTRATOR_ROUTE_TOKEN` (compose network only) acts on a task at once. It runs the same step as a poll, one at a time with polls, so a task is never routed twice. Polling every 45s stays as the backup. Off until the token is in .env.
 - **Backstop:** a task Claimed / In progress with an agent the orchestrator never woke is
   flagged once to Joe (Agent Log Error + Discord); the orchestrator doesn't touch it.
   Checked live 2026-12-12: code task → pi, research → ChatGPT Dot, summary → Claude Duet,

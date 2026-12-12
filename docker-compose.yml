@@ -117,6 +117,9 @@ services:
       REFINER_AGENT: "Hermes"
       PI_A2A_TOKEN: ${PI_A2A_TOKEN:-}
       HERMES_A2A_TOKEN: ${HERMES_A2A_TOKEN:-}
+      # POST http://orchestrator:8660/route {"taskId"} routes a task now (compose network only)
+      ORCHESTRATOR_ROUTE_TOKEN: ${ORCHESTRATOR_ROUTE_TOKEN:-}
+      ROUTE_PORT: "8660"
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
       POLL_INTERVAL_SEC: "45"
       HOP_LIMIT: "5"
