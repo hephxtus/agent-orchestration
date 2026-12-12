@@ -12,6 +12,8 @@ import type { AgentWakeConfig } from "./config.ts";
 export interface WakeResult {
   ok: boolean;
   detail: string;
+  /** A2A: the agent's task id, polled with GetTask until it finishes. */
+  a2aTaskId?: string;
   /** Set only by adapters that do the work themselves (claude-cli). */
   result?: { text: string; outcome: Outcome };
 }
@@ -36,18 +38,26 @@ function wakeMessage(task: Task, agent: Agent): string {
   );
 }
 
-async function post(deps: WakeDeps, url: string, headers: Record<string, string>, body: unknown): Promise<WakeResult> {
-  const res = await deps.fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...headers },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(15_000),
-  });
+async function post(deps: WakeDeps, url: string, headers: Record<string, string>, body: unknown): Promise<WakeResult & { json?: any }> {
+  let res: Response;
+  try {
+    res = await deps.fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (err) {
+    // The request reached the agent but it didn't answer in time: it is (probably) working.
+    // Counting that as a failure made the next poll wake it again.
+    if ((err as Error)?.name === "TimeoutError") return { ok: true, detail: "sent; no reply within 15s, assumed running" };
+    return { ok: false, detail: `unreachable: ${String((err as Error)?.message ?? err).slice(0, 200)}` };
+  }
   if (!res.ok) return { ok: false, detail: `HTTP ${res.status}` };
   // JSON-RPC (A2A) reports errors with HTTP 200 and an "error" member.
-  const json = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+  const json = (await res.json().catch(() => null)) as any;
   if (json?.error) return { ok: false, detail: `JSON-RPC error: ${json.error.message ?? "unknown"}` };
-  return { ok: true, detail: `HTTP ${res.status}` };
+  return { ok: true, detail: `HTTP ${res.status}`, json };
 }
 
 /** Routing hints from Jev, passed through so the agent can pick its model tier. */
@@ -82,7 +92,7 @@ export async function wakeAgent(agent: Agent, task: Task, cfg: AgentWakeConfig |
       // A2A v1.0 JSON-RPC "SendMessage" (Hermes and pi serve it at the root URL).
       // contextId = Notion task id, so follow-ups about the same task share a context.
       if (!cfg?.url) return { ok: false, detail: "a2a url missing" };
-      return post(deps, cfg.url, bearer(cfg, deps.env), {
+      const r = await post(deps, cfg.url, bearer(cfg, deps.env), {
         jsonrpc: "2.0",
         id: `task-${task.id}`,
         method: "SendMessage",
@@ -94,8 +104,13 @@ export async function wakeAgent(agent: Agent, task: Task, cfg: AgentWakeConfig |
             parts: [{ text: wakeMessage(task, agent) }],
             metadata: { taskUrl: task.url, ...routing },
           },
+          // Return at once with a working task; we poll GetTask (runs take minutes).
+          configuration: { blocking: false, returnImmediately: true },
         },
       });
+      const t = r.json?.result?.task ?? r.json?.result;
+      const { json: _json, ...out } = r;
+      return typeof t?.id === "string" ? { ...out, a2aTaskId: t.id } : out;
     }
 
     case "claude-fire": {
@@ -195,4 +210,48 @@ export function parseClaudeAnswer(run: ClaudeRun): { text: string; outcome: Outc
 function normalizeOutcome(s: string): Outcome {
   const l = s.toLowerCase();
   return l === "done" ? "Done" : l === "blocked" ? "Blocked" : l === "failed" ? "Failed" : "Needs input";
+}
+
+// ---------- A2A task polling ----------
+
+export type A2APoll =
+  | { done: false }
+  | { done: true; text: string; outcome: Outcome };
+
+/** GetTask on an A2A agent. Unknown task (agent restarted) counts as failed. */
+export async function pollA2ATask(cfg: AgentWakeConfig, a2aTaskId: string, deps: WakeDeps): Promise<A2APoll> {
+  if (!cfg.url) throw new Error("a2a url missing");
+  const res = await deps.fetch(cfg.url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...bearer(cfg, deps.env) },
+    body: JSON.stringify({ jsonrpc: "2.0", id: `poll-${a2aTaskId}`, method: "GetTask", params: { id: a2aTaskId } }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const json = (await res.json().catch(() => null)) as any;
+  if (json?.error) {
+    if (/not found/i.test(String(json.error.message))) {
+      return { done: true, text: "The agent lost this task (it may have restarted) before finishing.", outcome: "Failed" };
+    }
+    throw new Error(`GetTask error: ${json.error.message}`);
+  }
+  if (!res.ok) throw new Error(`GetTask HTTP ${res.status}`);
+  const t = json?.result?.task ?? json?.result;
+  const state = String(t?.status?.state ?? "");
+  const text = [
+    ...(t?.artifacts ?? []).flatMap((a: any) => a?.parts ?? []),
+    ...(t?.artifacts?.length ? [] : t?.status?.message?.parts ?? []),
+  ].map((p: any) => p?.text ?? "").filter(Boolean).join("\n").trim();
+  switch (state) {
+    case "TASK_STATE_COMPLETED":
+      return { done: true, text: text || "(no output)", outcome: "Done" };
+    case "TASK_STATE_INPUT_REQUIRED":
+    case "TASK_STATE_AUTH_REQUIRED":
+      return { done: true, text: text || "The agent needs input.", outcome: "Needs input" };
+    case "TASK_STATE_FAILED":
+    case "TASK_STATE_REJECTED":
+    case "TASK_STATE_CANCELED":
+      return { done: true, text: text || `The agent reported ${state}.`, outcome: "Failed" };
+    default:
+      return { done: false };
+  }
 }

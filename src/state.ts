@@ -20,9 +20,11 @@ export interface State {
   splits: Record<string, string[]>;
   /** taskId -> Jev routing hints, for the wake */
   hints: Record<string, { workKind: string | null; difficulty: string | null }>;
+  /** taskId -> A2A task the agent is running for it, polled with GetTask */
+  a2a: Record<string, { agentName: string; a2aTaskId: string; since: string }>;
 }
 
-const EMPTY: State = { lastPoll: null, woken: {}, handled: {}, exclude: {}, approvalNotified: {}, refinements: {}, riskFlagged: {}, splits: {}, hints: {} };
+const EMPTY: State = { lastPoll: null, woken: {}, handled: {}, exclude: {}, approvalNotified: {}, refinements: {}, riskFlagged: {}, splits: {}, hints: {}, a2a: {} };
 
 export class StateStore {
   state: State;

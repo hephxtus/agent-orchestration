@@ -233,3 +233,60 @@ describe("orchestrator with Jev", () => {
     expect(hub.tasks.get("t1")!.status).toBe("Needs input");
   });
 });
+
+describe("A2A agents that take minutes", () => {
+  function a2aSetup(onSend: () => Response | Promise<Response>, pollStates: string[]) {
+    const pi = agent({ id: "pi", name: "My pi agent", wakeMethod: "Webhook", dataAllowed: "Anything", goodAt: "coding" });
+    const hub = new FakeHub([pi]);
+    let sends = 0;
+    let polls = 0;
+    const f = (async (_u: any, init: any) => {
+      const body = JSON.parse(init.body);
+      if (body.method === "SendMessage") { sends++; return onSend(); }
+      const state = pollStates[Math.min(polls++, pollStates.length - 1)];
+      return new Response(JSON.stringify({ jsonrpc: "2.0", result: { id: "pi-1", status: { state }, artifacts: state === "TASK_STATE_COMPLETED" ? [{ parts: [{ text: "Opened PR #4" }] }] : [] } }), { status: 200 });
+    }) as typeof fetch;
+    const o = new Orchestrator({
+      hub, store: new MemoryStateStore(), notifier: { send: async () => {} },
+      config: config({ agentWake: { "My pi agent": { adapter: "a2a", url: "http://pi:8650/" } } }),
+      wake: { env: {}, fetch: f }, jev: null, refiner: null,
+    });
+    return { hub, o, sends: () => sends, polls: () => polls };
+  }
+  const working = () => new Response(JSON.stringify({ jsonrpc: "2.0", result: { task: { id: "pi-1", status: { state: "TASK_STATE_WORKING" } } } }), { status: 200 });
+
+  it("wakes once, polls, writes the result back, then closes the task", async () => {
+    const { hub, o, sends } = a2aSetup(working, ["TASK_STATE_WORKING", "TASK_STATE_WORKING", "TASK_STATE_COMPLETED"]);
+    hub.tasks.set("t1", task({ name: "Fix the coding bug" }));
+    await o.tick(); // route + wake -> Claimed
+    const t = hub.tasks.get("t1")!;
+    expect(t.status).toBe("Claimed");
+    await o.tick(); // poll: working
+    await o.tick(); // poll: working
+    expect(sends()).toBe(1);
+    expect(t.outcome).toBeNull();
+    await o.tick(); // poll: completed -> Result/Outcome written, then Done
+    expect(t.result).toBe("Opened PR #4");
+    expect(t.status).toBe("Done");
+    expect(sends()).toBe(1);
+  });
+
+  it("never re-wakes when the wake call times out", async () => {
+    const { hub, o, sends } = a2aSetup(() => { throw Object.assign(new Error("aborted"), { name: "TimeoutError" }); }, ["TASK_STATE_WORKING"]);
+    hub.tasks.set("t1", task({ name: "Fix the coding bug" }));
+    for (let i = 0; i < 4; i++) await o.tick();
+    expect(sends()).toBe(1);
+    expect(hub.tasks.get("t1")!.status).toBe("Claimed");
+  });
+
+  it("doesn't overwrite an Outcome the agent already wrote", async () => {
+    const { hub, o } = a2aSetup(working, ["TASK_STATE_COMPLETED"]);
+    hub.tasks.set("t1", task({ name: "Fix the coding bug" }));
+    await o.tick();
+    const t = hub.tasks.get("t1")!;
+    t.result = "agent's own answer";
+    t.outcome = "Needs input";
+    await o.tick();
+    expect(t.result).toBe("agent's own answer");
+  });
+});

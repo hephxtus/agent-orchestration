@@ -7,7 +7,7 @@ import { decide, type Action } from "./loop.ts";
 import { classify } from "./classify.ts";
 import type { DecideClient } from "./decide.ts";
 import type { Refiner } from "./refine.ts";
-import { wakeAgent, type WakeDeps } from "./wake.ts";
+import { wakeAgent, pollA2ATask, type WakeDeps } from "./wake.ts";
 
 export type Hub = Pick<AgentHub, "agents" | "openTasks" | "getTask" | "updateTask" | "writeResult" | "createChildTask" | "log">;
 
@@ -40,6 +40,8 @@ export class Orchestrator {
     const started = this.now();
     const agents = await hub.agents();
     this.agentsById = new Map(agents.map((a) => [a.id, a]));
+
+    if (!this.d.config.dryRun) await this.pollRunning();
 
     const since = store.state.lastPoll ? new Date(new Date(store.state.lastPoll).getTime() - 120_000) : undefined;
     const tasks = await hub.openTasks(since);
@@ -231,18 +233,56 @@ export class Orchestrator {
     const agent = this.agentsById.get(task.agentIds[0] ?? "");
     if (!agent) return this.escalate(task, "assigned agent not found in the Agents database");
 
-    const res = await wakeAgent(agent, task, config.agentWake[agent.name], this.d.wake, store.state.hints[task.id] ?? {});
+    // Record the wake BEFORE sending, so a slow or crashing call can never cause a second wake.
     store.state.woken[task.id] = { agentId: agent.id, at: this.now().toISOString() };
+    store.save();
+    const cfg = config.agentWake[agent.name];
+    let res;
+    try {
+      res = await wakeAgent(agent, task, cfg, this.d.wake, store.state.hints[task.id] ?? {});
+    } catch (err) {
+      res = { ok: false, detail: String(err instanceof Error ? err.message : err).slice(0, 200) };
+    }
     if (!res.ok) {
       await hub.log({ title: `Could not wake ${agent.name}`, kind: "Error", details: `${label(task)}: ${res.detail}`, taskId: task.id, agentId: agent.id });
       await notifier.send(`Couldn't wake ${agent.name} for ${label(task)} (${res.detail}). ${task.url}`);
       return;
     }
-    await hub.updateTask(task.id, { claimedAt: this.now().toISOString() });
+    // Schedule-only agents find work through a "Status = Queued" view, so leave those Queued.
+    const isSchedule = (cfg?.adapter ?? (agent.wakeMethod === "Schedule only" ? "schedule" : "")) === "schedule";
+    await hub.updateTask(task.id, { claimedAt: this.now().toISOString(), ...(isSchedule ? {} : { status: "Claimed" as const }) });
+    if (res.a2aTaskId) {
+      store.state.a2a[task.id] = { agentName: agent.name, a2aTaskId: res.a2aTaskId, since: this.now().toISOString() };
+    }
     if (res.result) {
       // In-process agent (headless Claude Code): write back on its behalf. The next tick
       // sees the Outcome and runs the feedback loop as for any other agent.
       await hub.writeResult(task.id, res.result.text, res.result.outcome);
+    }
+  }
+
+  /** Check A2A tasks agents are running; write finished results back to Notion for them. */
+  private async pollRunning(): Promise<void> {
+    const { hub, store, config } = this.d;
+    for (const [taskId, run] of Object.entries(store.state.a2a)) {
+      const cfg = config.agentWake[run.agentName];
+      if (!cfg) {
+        delete store.state.a2a[taskId];
+        continue;
+      }
+      try {
+        const p = await pollA2ATask(cfg, run.a2aTaskId, this.d.wake);
+        if (!p.done) continue;
+        const task = await hub.getTask(taskId);
+        // The agent (or Joe) may already have written an Outcome: never overwrite it.
+        if (!task.outcome && !["Done", "Failed", "Expired"].includes(task.status)) {
+          await hub.writeResult(taskId, p.text, p.outcome);
+        }
+        delete store.state.a2a[taskId];
+        store.save();
+      } catch (err) {
+        console.error(`[orchestrator] polling ${run.agentName} for task ${taskId} failed:`, String(err));
+      }
     }
   }
 

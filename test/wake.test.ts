@@ -55,3 +55,45 @@ describe("wake adapters", () => {
     expect(env).toEqual({ PATH: "/bin", CLAUDE_CODE_OAUTH_TOKEN: "t" });
   });
 });
+
+import { pollA2ATask } from "../src/wake.ts";
+
+describe("non-blocking A2A", () => {
+  const cfg = { adapter: "a2a" as const, url: "http://pi:8650/" };
+
+  it("asks for a non-blocking reply and returns the agent's task id", async () => {
+    let body: any;
+    const f = (async (_u: any, init: any) => {
+      body = JSON.parse(init.body);
+      return new Response(JSON.stringify({ jsonrpc: "2.0", result: { task: { id: "pi-1", status: { state: "TASK_STATE_WORKING" } } } }), { status: 200 });
+    }) as typeof fetch;
+    const r = await wakeAgent(agent({ id: "p", name: "My pi agent" }), task(), cfg, { env: {}, fetch: f });
+    expect(body.params.configuration).toMatchObject({ blocking: false });
+    expect(r).toMatchObject({ ok: true, a2aTaskId: "pi-1" });
+  });
+
+  it("treats a timeout as sent and running, not as a failure", async () => {
+    const f = (async () => { throw Object.assign(new Error("aborted"), { name: "TimeoutError" }); }) as typeof fetch;
+    const r = await wakeAgent(agent({ id: "p", name: "My pi agent" }), task(), cfg, { env: {}, fetch: f });
+    expect(r.ok).toBe(true);
+  });
+
+  it("treats a refused connection as a failed wake", async () => {
+    const f = (async () => { throw new TypeError("fetch failed"); }) as typeof fetch;
+    const r = await wakeAgent(agent({ id: "p", name: "My pi agent" }), task(), cfg, { env: {}, fetch: f });
+    expect(r.ok).toBe(false);
+  });
+
+  const reply = (result: unknown) => (async () => new Response(JSON.stringify({ jsonrpc: "2.0", result }), { status: 200 })) as unknown as typeof fetch;
+  it("maps GetTask states to outcomes", async () => {
+    expect(await pollA2ATask(cfg, "x", { env: {}, fetch: reply({ id: "x", status: { state: "TASK_STATE_WORKING" } }) })).toEqual({ done: false });
+    expect(await pollA2ATask(cfg, "x", { env: {}, fetch: reply({ id: "x", status: { state: "TASK_STATE_COMPLETED" }, artifacts: [{ parts: [{ text: "PR opened" }] }] }) })).toEqual({ done: true, text: "PR opened", outcome: "Done" });
+    expect(await pollA2ATask(cfg, "x", { env: {}, fetch: reply({ id: "x", status: { state: "TASK_STATE_INPUT_REQUIRED", message: { parts: [{ text: "NEEDS INPUT: which repo?" }] } } }) })).toMatchObject({ outcome: "Needs input", text: "NEEDS INPUT: which repo?" });
+    expect(await pollA2ATask(cfg, "x", { env: {}, fetch: reply({ id: "x", status: { state: "TASK_STATE_FAILED" } }) })).toMatchObject({ outcome: "Failed" });
+  });
+
+  it("counts a task the agent no longer knows as failed", async () => {
+    const f = (async () => new Response(JSON.stringify({ jsonrpc: "2.0", error: { code: -32001, message: "Task not found" } }), { status: 200 })) as unknown as typeof fetch;
+    expect(await pollA2ATask(cfg, "x", { env: {}, fetch: f })).toMatchObject({ done: true, outcome: "Failed" });
+  });
+});
