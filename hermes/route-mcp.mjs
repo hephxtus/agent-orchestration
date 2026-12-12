@@ -31,6 +31,8 @@ const decisionTool = (name, decision) => ({
     properties: {
       taskId: { type: "string", description: "The task: #N, AGTASK-N, Notion page id or URL" },
       joeMessage: { type: "string", description: "Joe's exact words that gave this decision" },
+      channelId: { type: "string", description: "Discord channel id of Joe's message, if you know it (required in DMs)" },
+      messageId: { type: "string", description: "Discord message id of Joe's message, if you know it" },
     },
     required: ["taskId", "joeMessage"],
   },
@@ -65,7 +67,14 @@ async function decide(id, decision, args) {
   // to Hermes on Discord (DISCORD_ALLOWED_USERS) and the SOUL.md rule.
   const word = decision === "approve" ? /\b(approve[ds]?|yes|go ahead|ok(ay)?)\b|✅/i : /\b(den(y|ied)|no|reject(ed)?|cancel(led)?)\b|❌/i;
   if (!word.test(joe)) return text(id, `Joe's message doesn't say to ${decision}; not sent.`, true);
-  return post(id, APPROVE_URL, { taskId, decision, via: "discord", joeMessage: joe.slice(0, 300) }, decision === "approve" ? "Approved" : "Denied");
+  // The orchestrator re-checks Joe's actual Discord message itself (allowed user, after the
+  // request, names the decision and task, single use). Ids are optional: without them it
+  // searches the home channel's recent messages.
+  const body = { taskId, decision, via: "discord", joeMessage: joe.slice(0, 300) };
+  const ch = typeof args?.channelId === "string" ? args.channelId.trim() : "";
+  const msg = typeof args?.messageId === "string" ? args.messageId.trim() : "";
+  if (/^\d{5,25}$/.test(ch) && /^\d{5,25}$/.test(msg)) body.discord = { channelId: ch, messageId: msg };
+  return post(id, APPROVE_URL, body, decision === "approve" ? "Approved" : "Denied");
 }
 
 async function route(id, taskId) {
