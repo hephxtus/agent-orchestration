@@ -8,6 +8,7 @@ import { makeHermesRefiner } from "./refine.ts";
 import { makeHermesNoticer } from "./notice.ts";
 import { makeRouteServer } from "./server.ts";
 import { makeBrokerClient } from "./broker.ts";
+import { makeDiscordFetcher } from "./approve.ts";
 
 // Usage: tsx --env-file=.env src/main.ts [--once] [--dry-run]
 const once = process.argv.includes("--once");
@@ -17,10 +18,21 @@ const config = loadConfig({ dryRun });
 const orchestrator = new Orchestrator({
   hub: new AgentHub(config.notionToken, { tasks: config.tasksDataSourceId, agents: config.agentsDataSourceId, log: config.logDataSourceId }),
   config,
-  notifier: makeNotifier(dryRun ? null : config.discordWebhookUrl),
+  notifier: makeNotifier(dryRun ? null : {
+    discordWebhookUrl: config.discordWebhookUrl,
+    hermesNotifyUrl: process.env.HERMES_NOTIFY_URL || null,
+    hermesWebhookSecret: process.env.HERMES_WEBHOOK_SECRET || null,
+  }),
   store: new StateStore(config.stateFile),
   wake: { env: process.env, fetch },
   jev: config.openRouterApiKey ? makeDecideClient({ apiKey: config.openRouterApiKey, model: config.jevModel }) : null,
+  discord: process.env.DISCORD_BOT_TOKEN && process.env.DISCORD_ALLOWED_USERS
+    ? {
+        fetchMessage: makeDiscordFetcher(process.env.DISCORD_BOT_TOKEN),
+        allowedUsers: process.env.DISCORD_ALLOWED_USERS.split(",").map((u) => u.trim()).filter(Boolean),
+        channels: [process.env.DISCORD_HOME_CHANNEL].filter((c): c is string => Boolean(c)),
+      }
+    : null,
   broker: process.env.BROKER_URL && process.env.BROKER_TOKEN
     ? makeBrokerClient({ url: process.env.BROKER_URL, token: process.env.BROKER_TOKEN })
     : null,

@@ -5,7 +5,7 @@ import { makeRouteServer, pageIdFrom } from "../src/server.ts";
 describe("POST /route", () => {
   async function serve() {
     const calls: string[] = [];
-    const srv = makeRouteServer({ routeNow: async (id: string) => (calls.push(id), { task: "#1 x", action: { kind: "route" } as any }) }, "secret-token");
+    const srv = makeRouteServer({ routeNow: async (id: string) => (calls.push(id), { task: "#1 x", action: { kind: "route" } as any }), approve: async () => ({ ok: true, code: 200, why: "approved" }) }, "secret-token");
     await new Promise<void>((r) => srv.listen(0, r));
     const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/route`;
     return { calls, url, close: () => srv.close() };

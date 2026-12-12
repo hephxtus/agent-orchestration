@@ -1,20 +1,70 @@
-/** Tells Joe about results, questions and approvals. Discord webhook if configured, else stdout. */
+import { createHmac } from "node:crypto";
+
+/**
+ * Tells Joe about results, questions and approvals. Primary: Hermes's notify webhook, which posts
+ * to Joe in Discord. Fallback: a Discord webhook. Always logged to stdout.
+ */
 export interface Notifier {
   send(message: string): Promise<void>;
 }
 
-export function makeNotifier(discordWebhookUrl: string | null, f: typeof fetch = fetch): Notifier {
+export interface NotifierOptions {
+  discordWebhookUrl?: string | null;
+  /** e.g. http://hermes:8644/webhooks/notify, signed with HERMES_WEBHOOK_SECRET */
+  hermesNotifyUrl?: string | null;
+  hermesWebhookSecret?: string | null;
+  fetch?: typeof fetch;
+  now?: () => number;
+}
+
+export function signHermesWebhook(secret: string, ts: number, body: string): string {
+  return createHmac("sha256", secret).update(`${ts}.${body}`).digest("hex");
+}
+
+export function makeNotifier(opts: NotifierOptions | string | null, legacyFetch?: typeof fetch): Notifier {
+  const o: NotifierOptions = typeof opts === "string" || opts === null ? { discordWebhookUrl: opts, fetch: legacyFetch } : opts;
+  const f = o.fetch ?? fetch;
+  const now = o.now ?? (() => Math.floor(Date.now() / 1000));
+
+  async function viaHermes(message: string): Promise<boolean> {
+    if (!o.hermesNotifyUrl || !o.hermesWebhookSecret) return false;
+    try {
+      const body = JSON.stringify({ message: message.slice(0, 1900) });
+      const ts = now();
+      const res = await f(o.hermesNotifyUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Webhook-Timestamp": String(ts),
+          "X-Webhook-Signature-V2": signHermesWebhook(o.hermesWebhookSecret, ts, body),
+        },
+        body,
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) console.error(`[notify] Hermes notify returned HTTP ${res.status}`);
+      return res.ok;
+    } catch (err) {
+      console.error("[notify] Hermes notify failed:", String(err));
+      return false;
+    }
+  }
+
+  async function viaDiscord(message: string): Promise<void> {
+    if (!o.discordWebhookUrl) return;
+    const res = await f(o.discordWebhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      // allowed_mentions: none, so task text can never ping anyone
+      body: JSON.stringify({ content: message.slice(0, 1900), allowed_mentions: { parse: [] } }),
+    });
+    if (!res.ok) console.error(`[notify] Discord webhook returned HTTP ${res.status}`);
+  }
+
   return {
     async send(message: string) {
       console.log(`[notify] ${message}`);
-      if (!discordWebhookUrl) return;
-      const res = await f(discordWebhookUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        // allowed_mentions: none, so task text can never ping anyone
-        body: JSON.stringify({ content: message.slice(0, 1900), allowed_mentions: { parse: [] } }),
-      });
-      if (!res.ok) console.error(`[notify] Discord webhook returned HTTP ${res.status}`);
+      if (await viaHermes(message)) return;
+      await viaDiscord(message).catch((err) => console.error("[notify] Discord webhook failed:", String(err)));
     },
   };
 }

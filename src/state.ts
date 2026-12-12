@@ -27,9 +27,11 @@ export interface State {
   /** service -> when Joe was told it looked unhealthy (cleared when it recovers) */
   unhealthy: Record<string, { since: string; detail: string }>;
   lastHealthSweep?: string;
+  /** Discord message ids already used to approve or deny, so one message can't be replayed */
+  usedApprovals: Record<string, string>;
 }
 
-const EMPTY: State = { lastPoll: null, woken: {}, handled: {}, exclude: {}, approvalNotified: {}, refinements: {}, riskFlagged: {}, splits: {}, hints: {}, a2a: {}, flagged: {}, unhealthy: {} };
+const EMPTY: State = { lastPoll: null, woken: {}, handled: {}, exclude: {}, approvalNotified: {}, refinements: {}, riskFlagged: {}, splits: {}, hints: {}, a2a: {}, flagged: {}, unhealthy: {}, usedApprovals: {} };
 
 export class StateStore {
   state: State;

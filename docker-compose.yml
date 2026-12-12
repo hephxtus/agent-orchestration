@@ -62,6 +62,10 @@ services:
       DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
       DISCORD_ALLOWED_USERS: ${DISCORD_ALLOWED_USERS:-}
       DISCORD_HOME_CHANNEL: ${DISCORD_HOME_CHANNEL:-}
+      # Notices to Joe go through Hermes (signed webhook), Discord webhook as fallback
+      HERMES_NOTIFY_URL: http://hermes:8644/webhooks/notify
+      HERMES_WEBHOOK_SECRET: ${HERMES_WEBHOOK_SECRET:-}
+      DISCORD_HOME_CHANNEL: ${DISCORD_HOME_CHANNEL:-}
       # Answer every message in the home channel, no @mention needed (DMs never need one).
       DISCORD_FREE_RESPONSE_CHANNELS: ${DISCORD_HOME_CHANNEL:-}
       # No PI_A2A_TOKEN on purpose: Hermes must not call pi; the orchestrator wakes agents.
@@ -128,6 +132,9 @@ services:
       # POST http://orchestrator:8660/route {"taskId"} routes a task now (compose network only)
       ORCHESTRATOR_ROUTE_TOKEN: ${ORCHESTRATOR_ROUTE_TOKEN:-}
       ROUTE_PORT: "8660"
+      # POST /approve: the orchestrator reads Joe's Discord message itself to verify an approval
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      DISCORD_ALLOWED_USERS: ${DISCORD_ALLOWED_USERS:-}
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
       POLL_INTERVAL_SEC: "45"
       HOP_LIMIT: "5"

@@ -9,10 +9,11 @@ import type { DecideClient } from "./decide.ts";
 import type { Refiner } from "./refine.ts";
 import { isNoticeStatus, type Noticer, type NoticeStatus } from "./notice.ts";
 import { type BrokerClient, serviceForUrl, isHealthy, describe as describeContainer, findApprovalToken, restartTargets, makeApprovalToken } from "./broker.ts";
+import { checkApprovalMessage, type Decision, type DiscordMessage, type DiscordRef, type FetchDiscordMessage, type ListDiscordMessages } from "./approve.ts";
 import { wakeAgent, pollA2ATask, type WakeDeps } from "./wake.ts";
 
 export type Hub = Pick<AgentHub, "agents" | "openTasks" | "getTask" | "updateTask" | "writeResult" | "createChildTask" | "log"> &
-  Partial<Pick<AgentHub, "pageText">>;
+  Partial<Pick<AgentHub, "pageText" | "findTaskByNumber">>;
 
 export interface Deps {
   hub: Hub;
@@ -29,6 +30,8 @@ export interface Deps {
   now?: () => Date;
   /** Docker broker client (health, approved restarts). null = no broker. */
   broker?: BrokerClient | null;
+  /** Reads a Discord message with the bot token, to verify Joe's approvals. null = no Discord approvals. */
+  discord?: { fetchMessage: FetchDiscordMessage; listMessages?: ListDiscordMessages; allowedUsers: string[]; channels?: string[] } | null;
 }
 
 const label = (t: Task) => (t.taskId ? `#${t.taskId} "${t.name}"` : `"${t.name}"`);
@@ -135,7 +138,7 @@ export class Orchestrator {
 
       case "hold-for-approval":
         s.approvalNotified[task.id] = at;
-        return notifier.send(`Approval needed for ${label(task)} before any agent works on it: ${task.url}`);
+        return this.tell(task, `Approval needed for ${label(task)} before any agent works on it. ${this.howToApprove(task)} ${task.url}`);
 
       case "set-status":
         await hub.updateTask(task.id, { status: action.status });
@@ -203,7 +206,7 @@ export class Orchestrator {
         s.approvalNotified[task.id] = at;
         await hub.updateTask(task.id, { needsApproval: true });
         await hub.log({ title: `Held ${label(task)} for approval`, kind: "Finding", details: c.explanation, taskId: task.id });
-        return notifier.send(`Approval needed for ${label(task)}: ${c.explanation} Untick "Needs my approval" to let it run. ${task.url}`);
+        return this.tell(task, `Approval needed for ${label(task)}: ${c.explanation} ${this.howToApprove(task)} ${task.url}`);
 
       case "refine":
         return this.refine(task, c.explanation, c.split);
@@ -399,7 +402,7 @@ export class Orchestrator {
       s.approvalNotified[task.id] = at;
       await hub.updateTask(task.id, { needsApproval: true });
       await hub.log({ title: `Held ${label(task)} for approval`, kind: "Finding", details: `Restart of ${what} requested. Restarts always need Joe's approval.`, taskId: task.id });
-      await this.tell(task, `Approval needed to restart ${what}. Untick "Needs my approval" on ${label(task)} to go ahead. ${task.url}`);
+      await this.tell(task, `Approval needed to restart ${what} (${label(task)}). ${this.howToApprove(task)} ${task.url}`);
       return;
     }
     if (!broker) return this.escalate(task, `can't restart ${what}: the orchestrator isn't connected to the broker`);
@@ -440,10 +443,76 @@ export class Orchestrator {
     await this.tell(task, `${text} ${task.url}`, ok ? "Done" : "Needs input");
   }
 
+  private howToApprove(task: Task): string {
+    const n = task.taskId ?? "";
+    return this.d.discord
+      ? `Reply 'approve #${n}' or 'deny #${n}'.`
+      : `Untick "Needs my approval" in Notion to go ahead.`;
+  }
+
+  /**
+   * Joe's Discord answer to an approval request (POST /approve, relayed by Hermes). Hermes's
+   * word isn't enough: the Discord message is fetched and checked here. Serialised with ticks.
+   */
+  approve(taskRef: { id?: string; number?: number }, decision: Decision, ref: DiscordRef | null): Promise<{ ok: boolean; code: number; why: string; task?: string }> {
+    return this.exclusive(async () => {
+      const { hub, store, discord } = this.d;
+      const s = store.state;
+      if (!discord) return { ok: false, code: 403, why: "Discord approvals aren't set up (DISCORD_BOT_TOKEN / DISCORD_ALLOWED_USERS)" };
+      const task = taskRef.id ? await hub.getTask(taskRef.id) : taskRef.number && hub.findTaskByNumber ? await hub.findTaskByNumber(taskRef.number) : null;
+      if (!task) return { ok: false, code: 404, why: "no such task" };
+      if (!task.needsApproval) return { ok: false, code: 409, why: `${label(task)} isn't waiting for approval`, task: label(task) };
+      const check = (m: DiscordMessage | null) =>
+        checkApprovalMessage(m, { decision, taskNumber: task.taskId ?? null, allowedUsers: discord.allowedUsers, askedAt: s.approvalNotified[task.id] });
+      let bad: string | null;
+      if (ref) {
+        bad = s.usedApprovals[ref.messageId] ? "that Discord message was already used" : check(await discord.fetchMessage(ref).catch(() => null));
+      } else {
+        // Hermes didn't say which message: look for Joe's own recent message in the home channel.
+        bad = "no matching message from Joe found in Discord";
+        for (const ch of discord.channels ?? []) {
+          const recent = discord.listMessages ? await discord.listMessages(ch).catch(() => []) : [];
+          const hit = recent.find((m) => !s.usedApprovals[m.id] && check(m) === null);
+          if (hit) {
+            ref = { channelId: ch, messageId: hit.id };
+            bad = null;
+            break;
+          }
+        }
+      }
+      if (bad || !ref) {
+        await hub.log({ title: `Refused a Discord ${decision} for ${label(task)}`, kind: "Error", details: bad ?? "unverified", taskId: task.id });
+        return { ok: false, code: 403, why: bad ?? "unverified", task: label(task) };
+      }
+      const at = this.now().toISOString();
+      s.usedApprovals[ref.messageId] = task.id;
+      if (decision === "approve") {
+        s.riskFlagged[task.id] ??= at; // approved once: Jev won't re-flag it
+        await hub.updateTask(task.id, { needsApproval: false });
+        await hub.log({ title: `Approved by Joe via Discord: ${label(task)}`, kind: "Finding", details: `Discord message ${ref.messageId}.`, taskId: task.id });
+        store.save();
+        // Carry on now rather than at the next poll.
+        const fresh = await hub.getTask(task.id);
+        const agents = await hub.agents();
+        this.agentsById = new Map(agents.map((a) => [a.id, a]));
+        await this.process(fresh, agents);
+        return { ok: true, code: 200, why: "approved", task: label(task) };
+      }
+      await hub.writeResult(task.id, "Denied by Joe via Discord", "Blocked");
+      await hub.updateTask(task.id, { status: "Failed", needsApproval: false });
+      s.handled[task.id] = { action: "denied", at };
+      await hub.log({ title: `Denied by Joe via Discord: ${label(task)}`, kind: "Finding", details: `Discord message ${ref.messageId}.`, taskId: task.id });
+      store.save();
+      return { ok: true, code: 200, why: "denied", task: label(task) };
+    });
+  }
+
   /** Tell Joe on Discord, and Hermes (which relays to Joe in Discord). */
   private async tell(task: Task, msg: string, status: NoticeStatus = "Needs input"): Promise<void> {
+    // The notifier goes through Hermes (signed notify webhook), so no separate A2A notice here.
+    void task;
+    void status;
     await this.d.notifier.send(msg);
-    await this.noticeHermes({ ...task, result: msg }, status, status);
   }
 
   /** Check A2A tasks agents are running; write finished results back to Notion for them. */

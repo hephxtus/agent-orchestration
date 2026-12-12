@@ -103,6 +103,12 @@ export class AgentHub {
     return (await this.queryAll(this.ids.tasks, filter)).map(toTask);
   }
 
+  /** Look a task up by its Task ID number (AGTASK-79 / #79). */
+  async findTaskByNumber(n: number): Promise<Task | null> {
+    const rows = await this.queryAll(this.ids.tasks, { property: "Task ID", unique_id: { equals: n } });
+    return rows[0] ? toTask(rows[0]) : null;
+  }
+
   async getTask(id: string): Promise<Task> {
     return toTask((await this.client.pages.retrieve({ page_id: id })) as unknown as PageLike);
   }

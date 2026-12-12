@@ -552,3 +552,60 @@ describe("restart tasks", () => {
     expect(restarts.map((r) => r.service)).toEqual(["hermes"]);
   });
 });
+
+const JOE = "111111";
+const msg = (content: string, authorId = JOE, timestamp = "2026-12-12T09:01:00Z") => ({ id: String(Math.random()).slice(2, 12), authorId, content, timestamp });
+
+describe("approving a restart from Discord", () => {
+  function setup(messages: ReturnType<typeof msg>[]) {
+    const hub = new FakeHub([agent({ id: "pi", name: "My pi agent", wakeMethod: "Webhook" })]);
+    (hub as any).findTaskByNumber = async (n: number) => [...hub.tasks.values()].find((t) => t.taskId === n) ?? null;
+    const restarts: string[] = [];
+    const sent: string[] = [];
+    const store = new MemoryStateStore();
+    const o = new Orchestrator({
+      hub, store, notifier: { send: async (m) => void sent.push(m) },
+      config: config({ agentWake: { "My pi agent": { adapter: "a2a", url: "http://pi:8650/" } } }),
+      wake: { env: {}, fetch }, jev: null, refiner: null,
+      broker: { health: async () => ({ ok: true, info: { running: true, health: "healthy" } }), restart: async (svc: string) => (restarts.push(svc), { ok: true, info: { running: true, health: "healthy" } }) },
+      discord: { fetchMessage: async () => null, listMessages: async () => messages, allowedUsers: [JOE], channels: ["999"] },
+      now: () => new Date("2026-12-12T09:00:30Z"),
+    });
+    return { hub, o, restarts, sent, store };
+  }
+
+  it("restarts after Joe's 'approve #79', and only once per message", async () => {
+    const m = msg("approve #79");
+    const { hub, o, restarts, sent } = setup([m]);
+    hub.tasks.set("t79", task({ id: "t79", taskId: 79, name: "Restart pi" }));
+    await o.tick();
+    expect(sent.join("\n")).toContain("Reply 'approve #79' or 'deny #79'");
+    const r = await o.approve({ number: 79 }, "approve", null);
+    expect(r).toMatchObject({ ok: true, code: 200 });
+    expect(restarts).toEqual(["pi"]);
+    expect(hub.tasks.get("t79")!.status).toBe("Done");
+    expect(hub.logs.some((l) => l.startsWith("Approved by Joe via Discord"))).toBe(true);
+    expect((await o.approve({ number: 79 }, "approve", null)).code).toBe(409);
+  });
+
+  it("refuses when Joe never said it, even if Hermes claims so", async () => {
+    const { hub, o, restarts } = setup([msg("approve #79", "222"), msg("approve #79", JOE, "2026-12-12T08:00:00Z")]);
+    hub.tasks.set("t79", task({ id: "t79", taskId: 79, name: "Restart pi" }));
+    await o.tick();
+    const r = await o.approve({ number: 79 }, "approve", null);
+    expect(r).toMatchObject({ ok: false, code: 403 });
+    expect(restarts).toEqual([]);
+    expect(hub.tasks.get("t79")!.needsApproval).toBe(true);
+  });
+
+  it("cancels on 'deny #79'", async () => {
+    const { hub, o, restarts } = setup([msg("deny #79")]);
+    hub.tasks.set("t79", task({ id: "t79", taskId: 79, name: "Restart pi" }));
+    await o.tick();
+    expect((await o.approve({ number: 79 }, "deny", null)).ok).toBe(true);
+    const t = hub.tasks.get("t79")!;
+    expect(t.status).toBe("Failed");
+    expect(t.result).toBe("Denied by Joe via Discord");
+    expect(restarts).toEqual([]);
+  });
+});
