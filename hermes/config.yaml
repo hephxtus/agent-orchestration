@@ -11,13 +11,9 @@ terminal:
   backend: "local"
   cwd: "/opt/data/workspace"
 
-# Remote A2A agents Hermes may delegate to (a2a_call / a2a_list tools).
-a2a_agents:
-  pi:
-    url: "http://pi:8650"
-    auth: { type: bearer, token: "${PI_A2A_TOKEN}" }
-    timeout: 1800
-    capabilities: [coding, claude-code]
+# No outbound A2A peers: Hermes never calls other agents directly (Joe's rule). The
+# orchestrator service routes and wakes agents; Hermes only creates Agent Hub tasks.
+a2a_agents: {}
 
 # Notion Agent Hub access. NOTION_TOKEN comes from the repo .env (an internal integration
 # token with the Agent Hub page shared to it).
@@ -28,9 +24,9 @@ mcp_servers:
     env:
       NOTION_TOKEN: "${NOTION_TOKEN}"
 
-# Tools per surface. `a2a` is off by default; it gives Hermes a2a_call/a2a_list to reach pi.
+# Tools per surface. The `a2a` client toolset (a2a_call etc.) is left out on purpose.
 platform_toolsets:
-  api_server: [a2a, code_execution, connections, cronjob, delegation, file, memory, session_search, skills, terminal, todo, web]
-  discord: [a2a, clarify, code_execution, connections, cronjob, delegation, file, memory, session_search, skills, terminal, todo, vision, web]
-  a2a: [a2a, hermes-a2a, clarify, code_execution, connections, cronjob, delegation, file, memory, session_search, skills, terminal, todo, web]
-  webhook: [a2a, clarify, vision, web]
+  api_server: [code_execution, connections, cronjob, delegation, file, memory, session_search, skills, terminal, todo, web]
+  discord: [clarify, code_execution, connections, cronjob, delegation, file, memory, session_search, skills, terminal, todo, vision, web]
+  a2a: [hermes-a2a, clarify, code_execution, connections, cronjob, delegation, file, memory, session_search, skills, terminal, todo, web]
+  webhook: [clarify, vision, web]

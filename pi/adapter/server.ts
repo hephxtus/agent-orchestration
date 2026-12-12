@@ -5,6 +5,7 @@
 //   GET  /.well-known/agent-card.json   A2A Agent Card
 //   POST /                              A2A JSON-RPC: SendMessage / message/send, GetTask
 //   POST /webhook                       {"task": "...", "taskId"?: "..."}  -> {"status","result"}
+//                                       status: done | needs_input | rejected (out of scope) | failed
 //
 // Auth: every POST needs `Authorization: Bearer <PI_A2A_TOKEN>`. /webhook also accepts an
 // HMAC signature instead (X-Webhook-Timestamp + X-Webhook-Signature-V2 = hex HMAC-SHA256 of
@@ -127,6 +128,7 @@ async function runTask(rawPrompt: string, contextId: string, id = randomUUID(), 
   const r = await enqueue(() => runPi(prompt, model));
   rec.text = r.text;
   rec.state = !r.ok ? "TASK_STATE_FAILED"
+    : /^\s*OUT OF SCOPE:/i.test(r.text) ? "TASK_STATE_REJECTED"
     : /^\s*NEEDS INPUT:/i.test(r.text) ? "TASK_STATE_INPUT_REQUIRED" : "TASK_STATE_COMPLETED";
   rec.updatedAt = new Date().toISOString();
   log("task end", { id, state: rec.state, ms: Date.now() - t0, costUsd: r.costUsd, error: r.error });
@@ -269,7 +271,8 @@ const server = createServer(async (req, res) => {
       const task = String(payload?.task ?? payload?.prompt ?? "").trim();
       if (!task) return send(res, 400, { error: "missing task" });
       const rec = await runTask(task, String(payload?.contextId ?? randomUUID()), String(payload?.taskId ?? randomUUID()), payload?.metadata ?? payload);
-      const status = rec.state === "TASK_STATE_COMPLETED" ? "done" : rec.state === "TASK_STATE_INPUT_REQUIRED" ? "needs_input" : "failed";
+      const status = rec.state === "TASK_STATE_COMPLETED" ? "done" : rec.state === "TASK_STATE_INPUT_REQUIRED" ? "needs_input"
+        : rec.state === "TASK_STATE_REJECTED" ? "rejected" : "failed";
       return send(res, 200, { taskId: rec.id, status, result: rec.text });
     }
     return send(res, 404, { error: "not found" });

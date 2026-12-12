@@ -60,8 +60,7 @@ services:
       DISCORD_HOME_CHANNEL: ${DISCORD_HOME_CHANNEL:-}
       # Answer every message in the home channel, no @mention needed (DMs never need one).
       DISCORD_FREE_RESPONSE_CHANNELS: ${DISCORD_HOME_CHANNEL:-}
-      # Token Hermes uses to call the pi worker over A2A (see a2a_agents in config.yaml).
-      PI_A2A_TOKEN: ${PI_A2A_TOKEN:?set PI_A2A_TOKEN in .env}
+      # No PI_A2A_TOKEN on purpose: Hermes must not call pi; the orchestrator wakes agents.
       TZ: "Pacific/Auckland"
     volumes:
       - hermes-data:/opt/data
