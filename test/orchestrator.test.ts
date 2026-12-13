@@ -5,7 +5,7 @@ import type { Config } from "../src/config.ts";
 import type { Task, Agent } from "../src/types.ts";
 import { agent, task } from "./fixtures.ts";
 import { makeHermesNoticer, noticeText, type NoticeStatus } from "../src/notice.ts";
-import type { Verdict } from "../src/verify.ts";
+import type { Assessment } from "../src/assess.ts";
 
 class FakeHub implements Hub {
   tasks = new Map<string, Task>();
@@ -679,17 +679,18 @@ describe("restart health re-check", () => {
 });
 
 describe("multi-stage tasks", () => {
-  function stages(answers: string[], opts: { verdicts?: (Verdict | Error)[]; cfg?: Partial<Config> } = {}) {
+  const J = (status: Assessment["status"], missing = "", progress = true): Assessment => ({ status, confidence: 0.9, missing, progress });
+  function stages(answers: string[], opts: { assessments?: (Assessment | Error)[]; cfg?: Partial<Config> } = {}) {
     const claude = agent({ id: "cc", name: "Claude Code (headless)", wakeMethod: null, typicalResponse: "Minutes", dataAllowed: "Anything", goodAt: "coding, research, summaries" });
     const hub = new FakeHub([claude]);
     const sent: string[] = [];
-    const verdicts = opts.verdicts ? [...opts.verdicts] : null;
+    const queue = opts.assessments ? [...opts.assessments] : null;
     let i = 0;
     const o = new Orchestrator({
       hub, config: config({ agentWake: { "Claude Code (headless)": { adapter: "claude-cli" } }, ...opts.cfg }), store: new MemoryStateStore(),
       notifier: { send: async (m) => void sent.push(m) },
       jev: null, refiner: null,
-      verifier: verdicts ? { verify: async () => { const v = verdicts.length > 1 ? verdicts.shift()! : verdicts[0]!; if (v instanceof Error) throw v; return v; } } : null,
+      assessor: queue ? { assess: async () => { const v = queue.length > 1 ? queue.shift()! : queue[0]!; if (v instanceof Error) throw v; return v; } } : null,
       wake: { env: {}, fetch, runClaude: async () => ({ code: 0, stdout: JSON.stringify({ result: answers[Math.min(i++, answers.length - 1)] }), stderr: "" }) },
     });
     hub.tasks.set("t1", task({ name: "Write a summary of the coding research" }));
@@ -710,20 +711,27 @@ describe("multi-stage tasks", () => {
     expect(sent.join("\n")).toContain("Second half done.");
   });
 
-  it("keeps going while the verifier says the criteria aren't met, and closes when they are", async () => {
+  it("keeps going while Jev says the work is partial, and closes when Jev says done", async () => {
     const { hub, run } = stages(["Draft.\nOUTCOME: Done", "Draft with prices.\nOUTCOME: Done"], {
-      verdicts: [{ met: false, missing: "add prices", progress: true }, { met: true, missing: "", progress: true }],
+      assessments: [J("partial", "add prices"), J("done")],
     });
     await run();
     const t1 = hub.tasks.get("t1")!;
     expect(t1.subTaskIds).toHaveLength(1);
     expect(hub.tasks.get(t1.subTaskIds[0]!)!.status).toBe("Done");
     expect(t1.status).toBe("Done");
-    expect(hub.logs).toContain('Verified #1 "Write a summary of the coding research": not done yet');
+    expect(hub.logs).toContain('Jev: #1 "Write a summary of the coding research" is partial (agent said Done)');
+  });
+
+  it("sends a Done to Joe when Jev says it needs his input, and doesn't flip it back to Done", async () => {
+    const { hub, sent, run } = stages(["I drafted the email, ready to send.\nOUTCOME: Done"], { assessments: [J("needs_input")] });
+    await run(6);
+    expect(hub.tasks.get("t1")!.status).toBe("Needs input");
+    expect(sent.join("\n")).toContain("Needs your input");
   });
 
   it("stops and asks Joe after two rounds with no progress", async () => {
-    const { hub, sent, run } = stages(["Same draft.\nOUTCOME: Done"], { verdicts: [{ met: false, missing: "add prices", progress: false }] });
+    const { hub, sent, run } = stages(["Same draft.\nOUTCOME: Done"], { assessments: [J("partial", "add prices", false)] });
     await run(12);
     const all = [...hub.tasks.values()];
     expect(all.length).toBe(2); // original + one stage, then stopped
@@ -741,11 +749,11 @@ describe("multi-stage tasks", () => {
     expect(sent.join("\n")).toContain("already 2 continuation stages (limit 2)");
   });
 
-  it("accepts Done when the verifier fails, instead of looping", async () => {
-    const { hub, run } = stages(["Done.\nOUTCOME: Done"], { verdicts: [new Error("verifier down")] });
+  it("uses the agent's Outcome when Jev is down, instead of looping", async () => {
+    const { hub, run } = stages(["Done.\nOUTCOME: Done"], { assessments: [new Error("Jev down")] });
     await run(4);
     expect(hub.tasks.get("t1")!.status).toBe("Done");
-    expect(hub.logs.some((l) => l.startsWith("Couldn't verify"))).toBe(true);
+    expect(hub.logs.some((l) => l.startsWith("Jev couldn't assess"))).toBe(true);
   });
 
   it("caps retries across the whole tree", async () => {

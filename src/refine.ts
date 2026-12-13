@@ -102,7 +102,7 @@ export interface A2AAsk {
 
 /**
  * One blocking A2A SendMessage to Hermes (or another A2A agent); polls GetTask if it hands back
- * a task still running. Returns the reply text. Used by the refiner and the verifier.
+ * a task still running. Returns the reply text. Used by the refiner.
  */
 export async function askA2A(cfg: AgentWakeConfig, env: NodeJS.ProcessEnv, ask: A2AAsk, f: typeof fetch = fetch, pollMs = 3000, label = "Hermes"): Promise<string> {
   if (!cfg.url) throw new Error(`${label} url missing`);

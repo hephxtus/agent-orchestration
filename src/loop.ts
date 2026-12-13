@@ -1,5 +1,6 @@
 import type { Task, TaskStatus } from "./types.ts";
 import { COMPLETE_STATUSES } from "./types.ts";
+import type { AssessedStatus } from "./assess.ts";
 
 /**
  * The feedback loop as a pure function: given a task's current state, what should the
@@ -17,7 +18,7 @@ export type Action =
   | { kind: "set-status"; status: TaskStatus; notify: boolean; why: string }
   | { kind: "retry"; why: string } // same agent, new child, attempts+1
   | { kind: "reroute"; why: string } // different agent, new child, hop+1
-  | { kind: "verify" } // agent said Done: check the result against Success criteria first
+  | { kind: "assess" } // agent reported back: Jev reads the report and picks the status
   | { kind: "continue"; why: string; next: string } // partly done: new child for the next stage
   | { kind: "escalate"; why: string }; // stop and ask Joe
 
@@ -34,6 +35,20 @@ export interface TreeBudget {
 }
 
 /** Agents mark unfinished work with a Result starting "PARTIAL:" (and Outcome Done). */
+/** The agent's own claim, as a status: its Outcome, with "PARTIAL:" results as partial. */
+export function reportedStatus(task: Task): AssessedStatus {
+  switch (task.outcome) {
+    case "Done":
+      return isPartial(task.result) ? "partial" : "done";
+    case "Needs input":
+      return "needs_input";
+    case "Blocked":
+      return "blocked";
+    default:
+      return "failed";
+  }
+}
+
 export function isPartial(result: string): boolean {
   return /^\s*PARTIAL\b/i.test(result);
 }
@@ -57,13 +72,15 @@ export interface LoopContext {
   handled: boolean;
   /** Was a retry / reroute / split child created from it? Then the children carry the work. */
   spawned?: boolean;
-  /** The orchestrator stopped this task (escalated) while its Outcome was already Done, e.g. an
-   *  unmet or PARTIAL result over the limits. That Done is not a fresh one, so rule 0 skips it. */
+  /** The orchestrator stopped this task (escalated, or Jev said Needs input) while its Outcome
+   *  was already Done. That Done is not a fresh one, so rule 0 skips it. */
   stoppedOnDone?: boolean;
-  /** A verifier is configured to check Done results. */
-  canVerify?: boolean;
-  /** The verifier's answer for this task, once asked. */
-  verdict?: { met: boolean; missing: string } | null;
+  /** Jev is configured to assess agent reports. */
+  canAssess?: boolean;
+  /** Jev's assessment of this task's report, once asked. */
+  assessment?: { status: AssessedStatus; confidence: number; missing: string } | null;
+  /** Below this confidence, Jev's pick is ignored and the agent's own Outcome stands. */
+  minConfidence?: number;
   /** The whole tree's budget; absent = no tree-wide caps (old behaviour). */
   tree?: TreeBudget;
 }
@@ -96,34 +113,39 @@ export function decide(task: Task, ctx: LoopContext): Action {
 
   // 1. Agent has reported back.
   if (task.outcome && ACTIVE.includes(task.status)) {
+    const reported = reportedStatus(task);
     // Out of scope: never retry with the same agent; try another (within the hop limit).
-    if ((task.outcome === "Blocked" || task.outcome === "Failed") && /^\s*OUT OF SCOPE\b/i.test(task.result)) {
-      if (task.hopCount + 1 >= ctx.hopLimit) return { kind: "escalate", why: `out of scope for that agent and hop limit (${ctx.hopLimit}) reached` };
-      const limit = treeLimit(ctx.tree);
-      if (limit) return { kind: "escalate", why: `out of scope for that agent and ${limit}` };
-      return { kind: "reroute", why: "agent says the task is out of its scope" };
-    }
-    // Retries and reroutes also spend the tree's budget.
-    if (task.outcome === "Blocked" || task.outcome === "Failed") {
-      const limit = treeLimit(ctx.tree);
-      if (limit) return { kind: "escalate", why: `agent reported ${task.outcome} and ${limit}` };
-    }
-    switch (task.outcome) {
-      case "Done":
-        // "PARTIAL:" = the agent did a stage and says what is left: hand the rest on.
-        if (isPartial(task.result)) return continueOrEscalate(ctx, "agent finished part of the task", nextStep(task.result));
-        if (ctx.verdict && !ctx.verdict.met) return continueOrEscalate(ctx, "result doesn't meet the success criteria yet", ctx.verdict.missing);
-        if (ctx.canVerify && !ctx.verdict) return { kind: "verify" };
-        return { kind: "set-status", status: "Done", notify: true, why: ctx.verdict ? "agent reported Done, verified" : "agent reported Done" };
-      case "Needs input":
-        return { kind: "set-status", status: "Needs input", notify: true, why: "agent needs Joe's input" };
-      case "Blocked":
-        if (task.hopCount + 1 >= ctx.hopLimit) return { kind: "escalate", why: `blocked and hop limit (${ctx.hopLimit}) reached` };
-        return { kind: "reroute", why: "agent is blocked" };
-      case "Failed":
+    const outOfScope = (reported === "blocked" || reported === "failed") && /^\s*OUT OF SCOPE\b/i.test(task.result);
+    // An agent asking Joe is never overridden: it may be asking for an approval.
+    if (reported !== "needs_input" && !outOfScope && ctx.canAssess && !ctx.assessment) return { kind: "assess" };
+    const a = ctx.assessment;
+    const jevSure = Boolean(a && a.confidence >= (ctx.minConfidence ?? 0.6));
+    const status: AssessedStatus = outOfScope ? "blocked" : reported === "needs_input" || !jevSure ? reported : a!.status;
+    const by = status === reported && !jevSure ? "agent reported" : "Jev assessed";
+
+    switch (status) {
+      case "done":
+        return { kind: "set-status", status: "Done", notify: true, why: `${by} Done` };
+      case "needs_input":
+        return { kind: "set-status", status: "Needs input", notify: true, why: `${by} it needs Joe's input` };
+      case "partial": {
+        const next = jevSure && a!.status === "partial" ? a!.missing || nextStep(task.result) : nextStep(task.result) || a?.missing || "";
+        return continueOrEscalate(ctx, `${by} the task partly done`, next);
+      }
+      case "blocked": {
+        const why = outOfScope ? "out of scope for that agent" : `${by} Blocked`;
+        if (task.hopCount + 1 >= ctx.hopLimit) return { kind: "escalate", why: `${why} and hop limit (${ctx.hopLimit}) reached` };
+        const limit = treeLimit(ctx.tree);
+        if (limit) return { kind: "escalate", why: `${why} and ${limit}` };
+        return { kind: "reroute", why: outOfScope ? "agent says the task is out of its scope" : "agent is blocked" };
+      }
+      case "failed": {
+        const limit = treeLimit(ctx.tree);
+        if (limit) return { kind: "escalate", why: `${by} Failed and ${limit}` };
         if (task.attempts + 1 < ctx.maxAttempts) return { kind: "retry", why: "agent failed; retrying" };
         if (task.hopCount + 1 >= ctx.hopLimit) return { kind: "escalate", why: "failed, out of attempts and hops" };
         return { kind: "reroute", why: "agent failed after max attempts" };
+      }
     }
   }
 

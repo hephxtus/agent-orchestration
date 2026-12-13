@@ -5,7 +5,7 @@ import { StateStore } from "./state.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { makeDecideClient } from "./decide.ts";
 import { makeHermesRefiner } from "./refine.ts";
-import { makeHermesVerifier } from "./verify.ts";
+import { makeJevAssessor } from "./assess.ts";
 import { makeHermesNoticer } from "./notice.ts";
 import { makeRouteServer } from "./server.ts";
 import { makeBrokerClient } from "./broker.ts";
@@ -17,6 +17,7 @@ const dryRun = process.argv.includes("--dry-run");
 
 const config = loadConfig({ dryRun });
 const store = new StateStore(config.stateFile);
+const jev = config.openRouterApiKey ? makeDecideClient({ apiKey: config.openRouterApiKey, model: config.jevModel }) : null;
 const orchestrator = new Orchestrator({
   hub: new AgentHub(config.notionToken, { tasks: config.tasksDataSourceId, agents: config.agentsDataSourceId, log: config.logDataSourceId }),
   config,
@@ -28,7 +29,7 @@ const orchestrator = new Orchestrator({
   }),
   store,
   wake: { env: process.env, fetch },
-  jev: config.openRouterApiKey ? makeDecideClient({ apiKey: config.openRouterApiKey, model: config.jevModel }) : null,
+  jev,
   discord: process.env.DISCORD_BOT_TOKEN && process.env.DISCORD_ALLOWED_USERS
     ? {
         fetchMessage: makeDiscordFetcher(process.env.DISCORD_BOT_TOKEN),
@@ -43,10 +44,8 @@ const orchestrator = new Orchestrator({
   refiner: config.agentWake[config.refinerAgent]?.adapter === "a2a"
     ? makeHermesRefiner(config.agentWake[config.refinerAgent]!, process.env)
     : null,
-  // Checks Done results against Success criteria (multi-stage loop). Off with VERIFY_DONE=false.
-  verifier: config.verifyDone && config.agentWake[config.verifierAgent ?? config.refinerAgent]?.adapter === "a2a"
-    ? makeHermesVerifier(config.agentWake[config.verifierAgent ?? config.refinerAgent]!, process.env)
-    : null,
+  // Jev reads each agent report and picks the status (multi-stage loop). Off with ASSESS_RESULTS=false.
+  assessor: config.assessResults && jev ? makeJevAssessor(jev) : null,
   // Notices go to the Hermes that talks to Joe, which may differ from the refiner.
   notice: config.agentWake[config.noticeAgent]?.adapter === "a2a" && !dryRun
     ? makeHermesNoticer(config.agentWake[config.noticeAgent]!, process.env)

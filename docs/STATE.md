@@ -43,11 +43,13 @@
   orchestrator, so the orchestrator image has no Claude CLI or Claude token. (A
   `claude-cli` adapter remains in code, unused.)
 - **Multi-stage loop (PR pending):** a task keeps being handed on until it is really done.
-  - Every agent Done is checked by `VERIFIER_AGENT` (default `REFINER_AGENT`, i.e. Hermes
-    Reasoning) against Success criteria (`verify.ts`, "Result check" in its SOUL.md). Met →
-    Done. Not met → a follow-up "<name> (stage N)" child task whose brief is what's missing.
-    If the verifier errors, the Done is accepted and logged, so a broken verifier can't loop.
-    `VERIFY_DONE=false` turns checking off.
+  - Jev reads every agent report (`assess.ts`, same Decisions API as routing, ZDR for personal
+    data) and picks the status: done, partial, needs input, blocked or failed. The agent's
+    Outcome is a claim Jev checks. With several success criteria, Jev checks each, and the
+    unmet ones become the next stage's brief. Partial → a "<name> (stage N)" child task.
+    An agent's own Needs input always goes to Joe (it may be an approval), and "OUT OF SCOPE:"
+    always reroutes. Below `JEV_MIN_CONFIDENCE`, or if Jev errors, the agent's Outcome stands.
+    `ASSESS_RESULTS=false` turns it off.
   - An agent can also report a Result starting `PARTIAL:` with a `NEXT:` line (Outcome Done):
     the rest becomes the next stage. Wake prompts and pi's AGENTS.md tell agents how.
   - Safeguards, per request (the whole tree: retries, reroutes, split sub-tasks and stages):

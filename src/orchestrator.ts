@@ -7,7 +7,7 @@ import { decide, type Action } from "./loop.ts";
 import { classify } from "./classify.ts";
 import type { DecideClient } from "./decide.ts";
 import type { Refiner } from "./refine.ts";
-import type { Verifier } from "./verify.ts";
+import type { Assessor } from "./assess.ts";
 import type { TreeState } from "./state.ts";
 import { createHash } from "node:crypto";
 import { isNoticeStatus, type Noticer, type NoticeStatus } from "./notice.ts";
@@ -28,8 +28,8 @@ export interface Deps {
   jev: DecideClient | null;
   /** Hermes, asked to refine or split tasks Jev can't route. null = ask Joe instead. */
   refiner: Refiner | null;
-  /** Reasoning agent that checks Done results against Success criteria. null = trust Done. */
-  verifier?: Verifier | null;
+  /** Jev, reading each agent report to pick the status. null = trust the agent's Outcome. */
+  assessor?: Assessor | null;
   /** Hermes, told (no reply needed) when a task reaches Done or Needs input. null = no notice. */
   notice?: Noticer | null;
   now?: () => Date;
@@ -135,9 +135,10 @@ export class Orchestrator {
       approvalNotified: Boolean(s.approvalNotified[task.id]),
       handled: Boolean(s.handled[task.id]) || spawnedChild,
       spawned: spawnedChild || /^(retry|reroute|split|continue)/.test(s.handled[task.id]?.action ?? ""),
-      stoppedOnDone: s.handled[task.id]?.action === "escalate:on-done",
-      canVerify: Boolean(this.d.verifier) && this.d.config.verifyDone !== false,
-      verdict: s.verdicts[task.id] ?? null,
+      stoppedOnDone: (s.handled[task.id]?.action ?? "").endsWith(":on-done"),
+      canAssess: Boolean(this.d.assessor) && this.d.config.assessResults !== false,
+      assessment: s.assessments[task.id] ?? null,
+      minConfidence: this.d.config.jevMinConfidence,
       tree: this.budget(task),
     });
   }
@@ -201,7 +202,7 @@ export class Orchestrator {
 
       case "set-status":
         await hub.updateTask(task.id, { status: action.status });
-        s.handled[task.id] = { action: `status:${action.status}`, at };
+        s.handled[task.id] = { action: `status:${action.status}${action.status !== "Done" && task.outcome === "Done" ? ":on-done" : ""}`, at };
         await this.propagate(task, action.status);
         if (action.notify) await notifier.send(this.statusMessage(task, action.status));
         await this.noticeHermes(task, action.status, task.outcome ?? "");
@@ -235,8 +236,8 @@ export class Orchestrator {
         return;
       }
 
-      case "verify":
-        return this.verify(task, agents);
+      case "assess":
+        return this.assess(task, agents);
 
       case "continue":
         return this.continueTask(task, action.why, action.next);
@@ -246,30 +247,30 @@ export class Orchestrator {
     }
   }
 
-  /** Ask the verifier whether a Done result meets Success criteria, then act on the answer at once. */
-  private async verify(task: Task, agents: Agent[]): Promise<void> {
-    const { hub, store, config } = this.d;
+  /** Jev reads the agent's report and picks the status; then act on it at once. */
+  private async assess(task: Task, agents: Agent[]): Promise<void> {
+    const { hub, store } = this.d;
     const s = store.state;
     const tree = this.treeOf(task);
     const at = this.now().toISOString();
     try {
-      const v = await this.d.verifier!.verify(task, { stage: tree.stages + 1, maxStages: config.maxStages ?? 5, previousGap: tree.lastGap });
-      s.verdicts[task.id] = { ...v, at };
+      const a = await this.d.assessor!.assess(task, { previousGap: tree.lastGap });
+      s.assessments[task.id] = { ...a, at };
       await hub.log({
-        title: `Verified ${label(task)}: ${v.met ? "meets the criteria" : "not done yet"}`,
+        title: `Jev: ${label(task)} is ${a.status.replace("_", " ")} (agent said ${task.outcome})`,
         kind: "Finding",
-        details: v.met ? "Result meets the success criteria." : `Still missing: ${v.missing}${v.progress ? "" : " (no closer than last time)"}`,
+        details: `Confidence ${a.confidence.toFixed(2)}.${a.missing ? ` Still missing: ${a.missing}` : ""}${a.progress ? "" : " No closer than last time."}`,
         taskId: task.id,
       });
     } catch (err) {
-      // Never loop on a broken verifier: accept the agent's Done and say it wasn't checked.
+      // Never loop on Jev being down: fall back to the agent's own Outcome.
       const msg = String(err instanceof Error ? err.message : err).slice(0, 300);
-      s.verdicts[task.id] = { met: true, missing: "", progress: true, at, unverified: true };
-      await hub.log({ title: `Couldn't verify ${label(task)}; accepting Done`, kind: "Error", details: msg, taskId: task.id });
+      s.assessments[task.id] = { status: "done", confidence: 0, missing: "", progress: true, at, failed: true };
+      await hub.log({ title: `Jev couldn't assess ${label(task)}; using the agent's Outcome`, kind: "Error", details: msg, taskId: task.id });
     }
     store.save();
     const next = this.decideFor(task);
-    if (next.kind !== "none" && next.kind !== "verify") await this.apply(task, next, agents);
+    if (next.kind !== "none" && next.kind !== "assess") await this.apply(task, next, agents);
   }
 
   /**
@@ -283,11 +284,11 @@ export class Orchestrator {
     const at = this.now().toISOString();
     const tree = this.treeOf(task);
     const hash = hashResult(task.result);
-    const verdict = s.verdicts[task.id];
-    const stalled = hash === tree.lastResultHash || verdict?.progress === false;
+    const a = s.assessments[task.id];
+    const stalled = hash === tree.lastResultHash || (a && !a.failed && a.progress === false);
     tree.noProgress = stalled ? tree.noProgress + 1 : 0;
     tree.lastResultHash = hash;
-    if (verdict && !verdict.met) tree.lastGap = verdict.missing;
+    tree.lastGap = next;
     if (tree.noProgress >= MAX_NO_PROGRESS) {
       return this.escalate(task, `${why}, but ${tree.noProgress} rounds in a row made no progress. Still to do: ${next}`);
     }

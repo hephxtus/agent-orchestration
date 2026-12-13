@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
+import type { Assessment } from "./assess.ts";
 
 /** Local bookkeeping only: Notion stays the source of truth for tasks. */
 export interface State {
@@ -35,8 +36,8 @@ export interface State {
   roots: Record<string, string>;
   /** top task id -> budget and progress of its whole tree */
   trees: Record<string, TreeState>;
-  /** taskId -> the verifier's verdict on its Done result */
-  verdicts: Record<string, { met: boolean; missing: string; progress: boolean; at: string; unverified?: boolean }>;
+  /** taskId -> Jev's assessment of the agent's report (failed = Jev errored, agent's Outcome used) */
+  assessments: Record<string, Assessment & { at: string; failed?: boolean }>;
   /** notices not yet delivered to Joe (kept across restarts) */
   outbox: { message: string; since: number }[];
 }
@@ -47,14 +48,14 @@ export interface TreeState {
   /** Continuation stages created. */
   stages: number;
   startedAt: string;
-  /** Rounds in a row that made no progress (same result, or the verifier says no closer). */
+  /** Rounds in a row that made no progress (same result, or Jev says no closer). */
   noProgress: number;
   lastResultHash?: string;
-  /** What the verifier last said was missing. */
+  /** What was missing when the last stage was created. */
   lastGap?: string;
 }
 
-const EMPTY: State = { lastPoll: null, woken: {}, handled: {}, exclude: {}, approvalNotified: {}, refinements: {}, riskFlagged: {}, splits: {}, hints: {}, a2a: {}, flagged: {}, unhealthy: {}, usedApprovals: {}, approvalReminded: {}, roots: {}, trees: {}, verdicts: {}, outbox: [] };
+const EMPTY: State = { lastPoll: null, woken: {}, handled: {}, exclude: {}, approvalNotified: {}, refinements: {}, riskFlagged: {}, splits: {}, hints: {}, a2a: {}, flagged: {}, unhealthy: {}, usedApprovals: {}, approvalReminded: {}, roots: {}, trees: {}, assessments: {}, outbox: [] };
 
 export class StateStore {
   state: State;

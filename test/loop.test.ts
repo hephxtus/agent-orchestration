@@ -77,16 +77,28 @@ describe("multi-stage loop", () => {
 
   it("continues a PARTIAL result with its NEXT line", () => {
     const a = decide(done("PARTIAL: wrote the parser\nNEXT: add tests for it"), ctx({ woken: true, tree: tree() }));
-    expect(a).toEqual({ kind: "continue", why: "agent finished part of the task", next: "add tests for it" });
+    expect(a).toEqual({ kind: "continue", why: "agent reported the task partly done", next: "add tests for it" });
     expect(nextStep("PARTIAL: only did half")).toBe("only did half");
   });
-  it("asks the verifier before closing a Done", () => {
-    expect(decide(done("all done"), ctx({ canVerify: true })).kind).toBe("verify");
-    expect(decide(done("all done"), ctx({ canVerify: true, verdict: { met: true, missing: "" } }))).toMatchObject({ kind: "set-status", status: "Done" });
+  it("asks Jev to assess a report, then acts on Jev's status", () => {
+    const j = (status: any, confidence = 0.9, missing = "") => ({ status, confidence, missing });
+    expect(decide(done("all done"), ctx({ canAssess: true })).kind).toBe("assess");
+    expect(decide(done("all done"), ctx({ canAssess: true, assessment: j("done") }))).toMatchObject({ kind: "set-status", status: "Done" });
+    expect(decide(done("half"), ctx({ canAssess: true, assessment: j("partial", 0.9, "add prices"), tree: tree() }))).toMatchObject({ kind: "continue", next: "add prices" });
+    expect(decide(done("need a login"), ctx({ canAssess: true, assessment: j("needs_input") }))).toMatchObject({ kind: "set-status", status: "Needs input" });
+    expect(decide(done("no repo access"), ctx({ canAssess: true, assessment: j("blocked") })).kind).toBe("reroute");
+    expect(decide(done("stack trace"), ctx({ canAssess: true, assessment: j("failed") })).kind).toBe("retry");
+    // Jev can also find a reported failure was actually done.
+    expect(decide(task({ outcome: "Failed", result: "exit 1 but table written" }), ctx({ canAssess: true, assessment: j("done") }))).toMatchObject({ status: "Done" });
   });
-  it("continues when the verifier says the criteria aren't met", () => {
-    const a = decide(done("half"), ctx({ canVerify: true, verdict: { met: false, missing: "add prices" }, tree: tree() }));
-    expect(a).toMatchObject({ kind: "continue", next: "add prices" });
+  it("uses the agent's own Outcome when Jev isn't confident", () => {
+    const a = decide(done("all done"), ctx({ canAssess: true, minConfidence: 0.6, assessment: { status: "failed", confidence: 0.4, missing: "" } }));
+    expect(a).toMatchObject({ kind: "set-status", status: "Done", why: "agent reported Done" });
+  });
+  it("never overrides an agent asking Joe, and doesn't assess out-of-scope replies", () => {
+    expect(decide(task({ outcome: "Needs input", result: "approve sending?" }), ctx({ canAssess: true }))).toMatchObject({ kind: "set-status", status: "Needs input" });
+    expect(decide(task({ outcome: "Needs input" }), ctx({ canAssess: true, assessment: { status: "done", confidence: 1, missing: "" } }))).toMatchObject({ status: "Needs input" });
+    expect(decide(task({ outcome: "Blocked", result: "OUT OF SCOPE: research" }), ctx({ canAssess: true })).kind).toBe("reroute");
   });
   it("stops at the stage limit and says what is left", () => {
     const a = decide(done("PARTIAL: x\nNEXT: y"), ctx({ tree: tree({ stages: 5 }) }));
