@@ -30,6 +30,8 @@ mcp_servers:
     env:
       ORCHESTRATOR_ROUTE_TOKEN: "${ORCHESTRATOR_ROUTE_TOKEN}"
       ORCHESTRATOR_ROUTE_URL: "http://orchestrator:8660/route"
+      # Lets route_task check the id really is a task page, and recover when it isn't.
+      NOTION_TOKEN: "${NOTION_TOKEN}"
 
 # Tools per surface. The `a2a` client toolset (a2a_call etc.) is left out on purpose.
 # On Discord and the API, Hermes is a receptionist: no web, terminal, files, code or

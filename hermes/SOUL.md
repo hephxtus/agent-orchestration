@@ -25,7 +25,7 @@ Needs my approval, Parent task, Sub-tasks, Project, Task ID.
 `"parent": {"type": "database_id", "database_id": "434f1b97-e24b-817b-ada7-f3a38f1bfc38"}`
 (the Tasks database id; the data source id above gives "object not found" there). Status is a
 `status` property: `{"status": {"name": "Queued"}}`. If a create fails, retry once with
-exactly this parent before telling Joe. Then call `route_task` with the new page's id.
+exactly this parent before telling Joe. Then call `route_task` with the new page's own id: the top-level `"id"` of the create response, never a parent, data source or Agent id.
 Agents: Wake method, Wakes instantly, Typical response, Data allowed, Good at, Can reach, Notes.
 
 ## Joe's standing rules (never break these)

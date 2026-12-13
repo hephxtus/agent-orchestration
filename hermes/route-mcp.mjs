@@ -12,7 +12,8 @@ const TOOL = {
   name: "route_task",
   description:
     "Call right after creating a Queued Agent Hub task: asks the orchestrator to route and wake it now. " +
-    "Pass the new task's Notion page id or URL (not AGTASK-n). Safe to skip if it fails; the orchestrator also polls.",
+    "Pass the top-level \"id\" of the API-post-page response (the new page itself), not its parent, created_by or " +
+    "property ids. If the id is wrong, this tool finds the task you just created and routes it anyway.",
   inputSchema: {
     type: "object",
     properties: { taskId: { type: "string", description: "Notion page id (dashed or not) or page URL of the task" } },
@@ -77,7 +78,58 @@ async function decide(id, decision, args) {
   return post(id, APPROVE_URL, body, decision === "approve" ? "Approved" : "Denied");
 }
 
+// Tasks data source in Agent Hub. Hermes's model sometimes passes the wrong id from the 4-5 KB
+// create response (the database, its bot user, a property). We check the id is a page under
+// Tasks and, if not, route the Queued, unassigned tasks created in the last few minutes.
+const NOTION = process.env.NOTION_TOKEN || "";
+const TASKS_DS = "434f1b97-e24b-81a6-924c-000b9b05c694";
+const TASKS_DB = "434f1b97e24b817bada7f3a38f1bfc38";
+const nh = { Authorization: `Bearer ${NOTION}`, "Notion-Version": "2025-09-03", "Content-Type": "application/json" };
+const bare = (s) => String(s).replace(/-/g, "").toLowerCase();
+function pageIdOf(s) {
+  const m = bare(s).match(/[0-9a-f]{32}(?=[^0-9a-f]*$)/);
+  return m ? m[0] : null;
+}
+async function isTaskPage(pid) {
+  const r = await fetch(`https://api.notion.com/v1/pages/${pid}`, { headers: nh, signal: AbortSignal.timeout(10_000) });
+  if (!r.ok) return false;
+  const p = await r.json();
+  const par = p?.parent ?? {};
+  return bare(par.data_source_id ?? "") === bare(TASKS_DS) || bare(par.database_id ?? "") === TASKS_DB;
+}
+async function recentQueued() {
+  const r = await fetch(`https://api.notion.com/v1/data_sources/${TASKS_DS}/query`, {
+    method: "POST", headers: nh, signal: AbortSignal.timeout(10_000),
+    body: JSON.stringify({ filter: { property: "Status", status: { equals: "Queued" } }, sorts: [{ timestamp: "created_time", direction: "descending" }], page_size: 10 }),
+  });
+  if (!r.ok) return [];
+  const since = Date.now() - 5 * 60_000;
+  return ((await r.json()).results ?? []).filter((p) => Date.parse(p.created_time) >= since && !(p.properties?.Agent?.relation?.length));
+}
+
+async function routeOne(pid) {
+  const res = await fetch(URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ taskId: pid }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  return { ok: res.ok, status: res.status, body: (await res.text()).slice(0, 600) };
+}
+
 async function route(id, taskId) {
+  if (TOKEN && NOTION && typeof taskId === "string" && taskId.trim()) {
+    try {
+      const pid = pageIdOf(taskId);
+      if (!pid || !(await isTaskPage(pid))) {
+        const recent = await recentQueued();
+        if (!recent.length) return text(id, "That id isn't a task page, and no new Queued task was found. Pass the top-level \"id\" from the create response. The orchestrator will still pick up new tasks on its next poll.", true);
+        const out = [];
+        for (const p of recent) { const r = await routeOne(bare(p.id)); out.push(r.ok ? `Routed: ${r.body}` : `${p.id}: orchestrator returned ${r.status}`); }
+        return text(id, `The id you passed wasn't a task page (next time use the top-level "id" of the create response), so I routed the task(s) you just created instead:\n${out.join("\n")}`);
+      }
+    } catch { /* fall through to the plain call */ }
+  }
   if (!TOKEN) return text(id, "Instant routing isn't set up (no ORCHESTRATOR_ROUTE_TOKEN). The task will be routed on the next poll.", true);
   if (typeof taskId !== "string" || !taskId.trim()) return text(id, "taskId is required.", true);
   try {
