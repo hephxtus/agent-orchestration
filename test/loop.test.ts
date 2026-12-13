@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { decide, type LoopContext } from "../src/loop.ts";
+import { decide, nextStep, type LoopContext, type TreeBudget } from "../src/loop.ts";
 import { task } from "./fixtures.ts";
 
 const ctx = (over: Partial<LoopContext> = {}): LoopContext => ({
@@ -68,5 +68,49 @@ describe("a later Done supersedes Needs input / Failed", () => {
   });
   it("doesn't change an escalated task whose Outcome is still not Done", () => {
     expect(decide(task({ status: "Needs input", outcome: "Blocked" }), ctx({ handled: true })).kind).toBe("none");
+  });
+});
+
+describe("multi-stage loop", () => {
+  const tree = (over: Partial<TreeBudget> = {}): TreeBudget => ({ tasks: 0, stages: 0, maxTasks: 12, maxStages: 5, expired: false, ...over });
+  const done = (result: string) => task({ agentIds: ["a"], outcome: "Done", status: "Claimed", result });
+
+  it("continues a PARTIAL result with its NEXT line", () => {
+    const a = decide(done("PARTIAL: wrote the parser\nNEXT: add tests for it"), ctx({ woken: true, tree: tree() }));
+    expect(a).toEqual({ kind: "continue", why: "agent reported the task partly done", next: "add tests for it" });
+    expect(nextStep("PARTIAL: only did half")).toBe("only did half");
+  });
+  it("asks Jev to assess a report, then acts on Jev's status", () => {
+    const j = (status: any, confidence = 0.9, missing = "") => ({ status, confidence, missing });
+    expect(decide(done("all done"), ctx({ canAssess: true })).kind).toBe("assess");
+    expect(decide(done("all done"), ctx({ canAssess: true, assessment: j("done") }))).toMatchObject({ kind: "set-status", status: "Done" });
+    expect(decide(done("half"), ctx({ canAssess: true, assessment: j("partial", 0.9, "add prices"), tree: tree() }))).toMatchObject({ kind: "continue", next: "add prices" });
+    expect(decide(done("need a login"), ctx({ canAssess: true, assessment: j("needs_input") }))).toMatchObject({ kind: "set-status", status: "Needs input" });
+    expect(decide(done("no repo access"), ctx({ canAssess: true, assessment: j("blocked") })).kind).toBe("reroute");
+    expect(decide(done("stack trace"), ctx({ canAssess: true, assessment: j("failed") })).kind).toBe("retry");
+    // Jev can also find a reported failure was actually done.
+    expect(decide(task({ outcome: "Failed", result: "exit 1 but table written" }), ctx({ canAssess: true, assessment: j("done") }))).toMatchObject({ status: "Done" });
+  });
+  it("uses the agent's own Outcome when Jev isn't confident", () => {
+    const a = decide(done("all done"), ctx({ canAssess: true, minConfidence: 0.6, assessment: { status: "failed", confidence: 0.4, missing: "" } }));
+    expect(a).toMatchObject({ kind: "set-status", status: "Done", why: "agent reported Done" });
+  });
+  it("never overrides an agent asking Joe, and doesn't assess out-of-scope replies", () => {
+    expect(decide(task({ outcome: "Needs input", result: "approve sending?" }), ctx({ canAssess: true }))).toMatchObject({ kind: "set-status", status: "Needs input" });
+    expect(decide(task({ outcome: "Needs input" }), ctx({ canAssess: true, assessment: { status: "done", confidence: 1, missing: "" } }))).toMatchObject({ status: "Needs input" });
+    expect(decide(task({ outcome: "Blocked", result: "OUT OF SCOPE: research" }), ctx({ canAssess: true })).kind).toBe("reroute");
+  });
+  it("stops at the stage limit and says what is left", () => {
+    const a = decide(done("PARTIAL: x\nNEXT: y"), ctx({ tree: tree({ stages: 5 }) }));
+    expect(a.kind).toBe("escalate");
+    expect((a as any).why).toContain("Still to do: y");
+  });
+  it("tree-wide caps also stop retries and reroutes", () => {
+    expect(decide(task({ outcome: "Failed" }), ctx({ tree: tree({ tasks: 12 }) })).kind).toBe("escalate");
+    expect(decide(task({ outcome: "Blocked" }), ctx({ tree: tree({ expired: true }) })).kind).toBe("escalate");
+    expect(decide(task({ outcome: "Failed" }), ctx({ tree: tree({ tasks: 11 }) })).kind).toBe("retry");
+  });
+  it("a Needs input with PARTIAL still goes to Joe", () => {
+    expect(decide(task({ outcome: "Needs input", result: "PARTIAL: x" }), ctx({ tree: tree() }))).toMatchObject({ kind: "set-status", status: "Needs input" });
   });
 });

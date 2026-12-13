@@ -42,6 +42,22 @@
   and `claude-fire`. Headless Claude (`claude -p`) runs inside the pi worker, not in the
   orchestrator, so the orchestrator image has no Claude CLI or Claude token. (A
   `claude-cli` adapter remains in code, unused.)
+- **Multi-stage loop (PR pending):** a task keeps being handed on until it is really done.
+  - Jev reads every agent report (`assess.ts`, same Decisions API as routing, ZDR for personal
+    data) and picks the status: done, partial, needs input, blocked or failed. The agent's
+    Outcome is a claim Jev checks. With several success criteria, Jev checks each, and the
+    unmet ones become the next stage's brief. Partial → a "<name> (stage N)" child task.
+    An agent's own Needs input always goes to Joe (it may be an approval), and "OUT OF SCOPE:"
+    always reroutes. Below `JEV_MIN_CONFIDENCE`, or if Jev errors, the agent's Outcome stands.
+    `ASSESS_RESULTS=false` turns it off.
+  - An agent can also report a Result starting `PARTIAL:` with a `NEXT:` line (Outcome Done):
+    the rest becomes the next stage. Wake prompts and pi's AGENTS.md tell agents how.
+  - Safeguards, per request (the whole tree: retries, reroutes, split sub-tasks and stages):
+    `MAX_TREE_TASKS` (12) follow-up tasks, `MAX_STAGES` (5) stages, `TREE_HOURS` (24) from when
+    the orchestrator first handled it, and 2 rounds in a row with no progress (same result, or
+    the verifier says no closer). Any of these → Needs input to Joe with what's left. Each
+    stage gets a fresh hop count; the tree caps bound the total. Splits that would pass the
+    cap go to Joe. Settling now walks up the whole chain of parents.
 - `loop.ts`: pure decision function. Done/Needs input go to Joe; Failed retries then
   reroutes; Blocked reroutes; retries and reroutes are child tasks; hop limit and
   deadlines escalate/expire; `Needs my approval` blocks any wake.

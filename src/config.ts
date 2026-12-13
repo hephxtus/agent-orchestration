@@ -37,6 +37,14 @@ export interface Config {
   refinerAgent: string;
   /** Agents DB name of the agent that gets one-way task notices (the Discord-facing Hermes). */
   noticeAgent: string;
+  /** Jev reads every agent report and picks the status (default true; needs OPENROUTER_API_KEY). */
+  assessResults?: boolean;
+  /** Most follow-up tasks (retries, reroutes, sub-tasks, stages) one request may create. */
+  maxTreeTasks?: number;
+  /** Most continuation stages one request may create. */
+  maxStages?: number;
+  /** Hours a request may run, from its creation, before follow-ups stop and Joe is asked. */
+  treeHours?: number;
   agentWake: Record<string, AgentWakeConfig>;
   dryRun: boolean;
 }
@@ -81,6 +89,10 @@ export function loadConfig(opts: { dryRun?: boolean } = {}): Config {
     maxRefinements: int("MAX_REFINEMENTS", 3),
     refinerAgent: process.env.REFINER_AGENT ?? "Hermes",
     noticeAgent: process.env.NOTICE_AGENT ?? "Hermes",
+    assessResults: !["0", "false", "no"].includes((process.env.ASSESS_RESULTS ?? "").toLowerCase()),
+    maxTreeTasks: int("MAX_TREE_TASKS", 12),
+    maxStages: int("MAX_STAGES", 5),
+    treeHours: int("TREE_HOURS", 24),
     agentWake: loadAgentWakeConfig(),
     dryRun: opts.dryRun ?? false,
   };

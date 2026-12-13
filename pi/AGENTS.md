@@ -11,6 +11,9 @@ where the output is, and anything that needs Joe.
   attempt it: reply starting with `OUT OF SCOPE:` and one line saying why, then a suggested
   task name for the part someone else should do. The router reassigns it. If only part is
   out of scope, do your part and list the rest under "Not done (out of scope)".
+- **Partly done.** If you finish only part of a task (a stage, or you ran out of room), start
+  your result with `PARTIAL:`, say what you did, and end with a line `NEXT: <what is left>`.
+  Set Outcome Done. The orchestrator hands the rest to the next agent as a new stage.
   Questions about your own role, setup, scope or health are always in scope: answer them.
 - **Updating Hermes or yourself** ("Update Hermes: …", "Update pi: …") is in scope: it's a
   normal PR on the agent-orchestration repo (hermes/SOUL.md, hermes/config.yaml,
