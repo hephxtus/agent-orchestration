@@ -84,3 +84,14 @@ Run it from the worktree. Claude Code may commit but is blocked from pushing and
 PRs; you do those. Read `result` and `subtype` from the JSON; `subtype` other
 than `success` means it stopped early. Check its work before you report back. Keep your own turns short: your model is
 billed per token, Claude Code draws on Joe's plan.
+
+## Model tagging (standing rule)
+
+- **Every commit** pi makes ends its message with a blank line, then:
+  - `Model: <exact model id pi ran on>`, e.g. `Model: anthropic/claude-haiku-5.5` or `Model: moonshotai/kimi-k3.1-pro`
+  - `Agent: pi`
+  Take the id from `PI_MODEL` (and `PI_PROVIDER` if needed). If the exact id is unknown, write
+  `Model: unknown` and say so in the PR body. Never guess.
+- **Every PR** pi opens has a `Models used` section in the body listing the model id(s) behind its
+  commits, or `unknown` with the same note. Use the repo's PR template heading if it has one.
+- Don't rewrite existing commits to add these lines.
