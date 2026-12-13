@@ -48,6 +48,7 @@ export function wakeMessage(task: Task, agent: Agent, body = ""): string {
     "",
     "Do the task, then reply with your result. The orchestrator records your reply in Agent Hub, so you don't need Notion access and shouldn't change the task's Status.",
     'If you need something from Joe, start your reply with "NEEDS INPUT:" and say exactly what. If the task is outside your scope, start with "OUT OF SCOPE:" and say why.',
+    'If you finished only part of it, start your reply with "PARTIAL:", say what you did, and end with a line "NEXT: <what is left>". Another agent picks up the rest.',
   ].join("\n");
 }
 
@@ -156,6 +157,7 @@ export function claudePrompt(task: Task): string {
     `Success criteria: ${task.successCriteria || "(none given)"}`,
     `Task page: ${task.url}`,
     "",
+    'If you finished only part of it, start your reply with "PARTIAL:" and add a line "NEXT: <what is left>" before the OUTCOME line, with OUTCOME: Done.',
     "End your reply with one final line exactly like: OUTCOME: Done | Needs input | Blocked | Failed",
   ].join("\n");
 }

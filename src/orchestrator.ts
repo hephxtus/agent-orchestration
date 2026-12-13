@@ -7,6 +7,9 @@ import { decide, type Action } from "./loop.ts";
 import { classify } from "./classify.ts";
 import type { DecideClient } from "./decide.ts";
 import type { Refiner } from "./refine.ts";
+import type { Verifier } from "./verify.ts";
+import type { TreeState } from "./state.ts";
+import { createHash } from "node:crypto";
 import { isNoticeStatus, type Noticer, type NoticeStatus } from "./notice.ts";
 import { type BrokerClient, serviceForUrl, isHealthy, describe as describeContainer, findApprovalToken, restartTargets, makeApprovalToken } from "./broker.ts";
 import { checkApprovalMessage, type Decision, type DiscordMessage, type DiscordRef, type FetchDiscordMessage, type ListDiscordMessages } from "./approve.ts";
@@ -25,6 +28,8 @@ export interface Deps {
   jev: DecideClient | null;
   /** Hermes, asked to refine or split tasks Jev can't route. null = ask Joe instead. */
   refiner: Refiner | null;
+  /** Reasoning agent that checks Done results against Success criteria. null = trust Done. */
+  verifier?: Verifier | null;
   /** Hermes, told (no reply needed) when a task reaches Done or Needs input. null = no notice. */
   notice?: Noticer | null;
   now?: () => Date;
@@ -35,6 +40,9 @@ export interface Deps {
   /** Reads a Discord message with the bot token, to verify Joe's approvals. null = no Discord approvals. */
   discord?: { fetchMessage: FetchDiscordMessage; listMessages?: ListDiscordMessages; allowedUsers: string[]; channels?: string[] } | null;
 }
+
+const MAX_NO_PROGRESS = 2;
+const hashResult = (r: string) => createHash("sha256").update(r.replace(/\s+/g, " ").trim().toLowerCase()).digest("hex").slice(0, 16);
 
 const label = (t: Task) => (t.taskId ? `#${t.taskId} "${t.name}"` : `"${t.name}"`);
 
@@ -126,8 +134,53 @@ export class Orchestrator {
       woken,
       approvalNotified: Boolean(s.approvalNotified[task.id]),
       handled: Boolean(s.handled[task.id]) || spawnedChild,
-      spawned: spawnedChild || /^(retry|reroute|split)/.test(s.handled[task.id]?.action ?? ""),
+      spawned: spawnedChild || /^(retry|reroute|split|continue)/.test(s.handled[task.id]?.action ?? ""),
+      stoppedOnDone: s.handled[task.id]?.action === "escalate:on-done",
+      canVerify: Boolean(this.d.verifier) && this.d.config.verifyDone !== false,
+      verdict: s.verdicts[task.id] ?? null,
+      tree: this.budget(task),
     });
+  }
+
+  /** Id of the top task of this task's tree (the request Joe made). */
+  private rootOf(task: Task): string {
+    const s = this.d.store.state;
+    const p = task.parentIds[0];
+    return s.roots[task.id] ?? (p ? (s.roots[p] ?? p) : task.id);
+  }
+
+  private treeOf(task: Task): TreeState {
+    const s = this.d.store.state;
+    const root = this.rootOf(task);
+    return (s.trees[root] ??= {
+      tasks: 0,
+      stages: 0,
+      // From when the orchestrator first handles the request, so old tasks don't expire on deploy.
+      startedAt: this.now().toISOString(),
+      noProgress: 0,
+    });
+  }
+
+  private budget(task: Task) {
+    const c = this.d.config;
+    const tree = this.treeOf(task);
+    const started = new Date(tree.startedAt).getTime();
+    return {
+      tasks: tree.tasks,
+      stages: tree.stages,
+      maxTasks: c.maxTreeTasks ?? 12,
+      maxStages: c.maxStages ?? 5,
+      expired: this.now().getTime() - started > (c.treeHours ?? 24) * 3_600_000,
+    };
+  }
+
+  /** Every follow-up task joins its parent's tree and spends the tree's budget. */
+  private joinTree(parent: Task, childId: string, stage = false): void {
+    const s = this.d.store.state;
+    const tree = this.treeOf(parent);
+    s.roots[childId] = this.rootOf(parent);
+    tree.tasks++;
+    if (stage) tree.stages++;
   }
 
   private async apply(task: Task, action: Action, agents: Agent[]): Promise<void> {
@@ -161,6 +214,7 @@ export class Orchestrator {
           attempts: task.attempts + 1,
           note: `Retry ${task.attempts + 1} after failure: ${task.result.slice(0, 300)}`,
         });
+        this.joinTree(task, child.id);
         await hub.updateTask(task.id, { status: "In progress" });
         s.handled[task.id] = { action: `retry:${child.id}`, at };
         return;
@@ -175,14 +229,81 @@ export class Orchestrator {
           note: `Rerouted because the previous agent reported ${task.outcome}: ${task.result.slice(0, 300)}`,
         });
         s.exclude[child.id] = exclude;
+        this.joinTree(task, child.id);
         await hub.updateTask(task.id, { status: "In progress" });
         s.handled[task.id] = { action: `reroute:${child.id}`, at };
         return;
       }
 
+      case "verify":
+        return this.verify(task, agents);
+
+      case "continue":
+        return this.continueTask(task, action.why, action.next);
+
       case "escalate":
         return this.escalate(task, action.why);
     }
+  }
+
+  /** Ask the verifier whether a Done result meets Success criteria, then act on the answer at once. */
+  private async verify(task: Task, agents: Agent[]): Promise<void> {
+    const { hub, store, config } = this.d;
+    const s = store.state;
+    const tree = this.treeOf(task);
+    const at = this.now().toISOString();
+    try {
+      const v = await this.d.verifier!.verify(task, { stage: tree.stages + 1, maxStages: config.maxStages ?? 5, previousGap: tree.lastGap });
+      s.verdicts[task.id] = { ...v, at };
+      await hub.log({
+        title: `Verified ${label(task)}: ${v.met ? "meets the criteria" : "not done yet"}`,
+        kind: "Finding",
+        details: v.met ? "Result meets the success criteria." : `Still missing: ${v.missing}${v.progress ? "" : " (no closer than last time)"}`,
+        taskId: task.id,
+      });
+    } catch (err) {
+      // Never loop on a broken verifier: accept the agent's Done and say it wasn't checked.
+      const msg = String(err instanceof Error ? err.message : err).slice(0, 300);
+      s.verdicts[task.id] = { met: true, missing: "", progress: true, at, unverified: true };
+      await hub.log({ title: `Couldn't verify ${label(task)}; accepting Done`, kind: "Error", details: msg, taskId: task.id });
+    }
+    store.save();
+    const next = this.decideFor(task);
+    if (next.kind !== "none" && next.kind !== "verify") await this.apply(task, next, agents);
+  }
+
+  /**
+   * The task is partly done: create the next stage as a child (any agent may take it), carrying
+   * what was done and what is left. Stops and asks Joe after MAX_NO_PROGRESS rounds in a row
+   * that got no closer.
+   */
+  private async continueTask(task: Task, why: string, next: string): Promise<void> {
+    const { hub, store } = this.d;
+    const s = store.state;
+    const at = this.now().toISOString();
+    const tree = this.treeOf(task);
+    const hash = hashResult(task.result);
+    const verdict = s.verdicts[task.id];
+    const stalled = hash === tree.lastResultHash || verdict?.progress === false;
+    tree.noProgress = stalled ? tree.noProgress + 1 : 0;
+    tree.lastResultHash = hash;
+    if (verdict && !verdict.met) tree.lastGap = verdict.missing;
+    if (tree.noProgress >= MAX_NO_PROGRESS) {
+      return this.escalate(task, `${why}, but ${tree.noProgress} rounds in a row made no progress. Still to do: ${next}`);
+    }
+    const stage = tree.stages + 2; // the original task was stage 1
+    const baseName = task.name.replace(/ \(stage \d+\)$/, "");
+    const child = await hub.createChildTask(task, {
+      agentId: null,
+      hopCount: 0, // a new stage gets its own routing budget; the tree caps bound the total
+      attempts: 0,
+      name: `${baseName} (stage ${stage})`.slice(0, 300),
+      note: `Stage ${stage}: ${why}. Done so far (previous stage's result): ${task.result.slice(0, 800)} Still to do in this stage: ${next}`,
+    });
+    this.joinTree(task, child.id, true);
+    await hub.updateTask(task.id, { status: "In progress" });
+    s.handled[task.id] = { action: `continue:${child.id}`, at };
+    await hub.log({ title: `Stage ${stage} of ${label(task)}`, kind: "Finding", details: `${why}. Next: ${next}`, taskId: task.id });
   }
 
   /** Jev classification -> assign, hold for approval, or refine/split via Hermes. */
@@ -266,6 +387,10 @@ export class Orchestrator {
         return;
 
       case "split": {
+        const b = this.budget(task);
+        if (b.tasks + r.subtasks.length > b.maxTasks) {
+          return this.escalate(task, `splitting into ${r.subtasks.length} sub-tasks would go past the limit of ${b.maxTasks} follow-up tasks per request`);
+        }
         const ids: string[] = [];
         for (const st of r.subtasks) {
           const child = await hub.createChildTask(task, {
@@ -277,6 +402,7 @@ export class Orchestrator {
             note: `Sub-task split out by ${config.refinerAgent}.`,
           });
           s.refinements[child.id] = round; // the 3-round limit counts across the whole chain
+          this.joinTree(task, child.id);
           if (s.exclude[task.id]) s.exclude[child.id] = [...s.exclude[task.id]!];
           ids.push(child.id);
         }
@@ -572,15 +698,15 @@ export class Orchestrator {
   private async escalate(task: Task, why: string): Promise<void> {
     const { hub, store, notifier } = this.d;
     await hub.updateTask(task.id, { status: "Needs input" });
-    store.state.handled[task.id] = { action: "escalate", at: this.now().toISOString() };
+    store.state.handled[task.id] = { action: task.outcome === "Done" ? "escalate:on-done" : "escalate", at: this.now().toISOString() };
     await notifier.send(`Stopped on ${label(task)}: ${why}. Over to you: ${task.url}`);
     await this.noticeHermes({ ...task, result: task.result || `Stopped: ${why}` }, "Needs input", task.outcome ?? "");
   }
 
   /** A child's final state settles its parent, so Joe sees one answer per request. */
-  private async propagate(task: Task, status: TaskStatus): Promise<void> {
+  private async propagate(task: Task, status: TaskStatus, depth = 0): Promise<void> {
     const parentId = task.parentIds[0];
-    if (!parentId) return;
+    if (!parentId || depth > 50) return;
     const siblings = this.d.store.state.splits[parentId];
     if (siblings) {
       // Split parent: settle only when every sub-task is finished.
@@ -592,11 +718,14 @@ export class Orchestrator {
       const parent = await this.d.hub.getTask(parentId);
       await this.d.notifier.send(`All ${siblings.length} sub-tasks of ${label(parent)} finished: ${parentStatus === "Done" ? "all done" : "some need you"}. ${parent.url}`);
       await this.noticeHermes(parent, parentStatus, parent.outcome ?? "");
-      return;
+      return this.propagate(parent, parentStatus, depth + 1);
     }
     await this.d.hub.updateTask(parentId, { status });
     this.d.store.state.handled[parentId] = { action: `settled-by:${task.id}`, at: this.now().toISOString() };
-    if (isNoticeStatus(status)) await this.noticeHermes(await this.d.hub.getTask(parentId), status, task.outcome ?? "");
+    const parent = await this.d.hub.getTask(parentId);
+    if (isNoticeStatus(status)) await this.noticeHermes(parent, status, task.outcome ?? "");
+    // Chains of stages, retries and reroutes: settle every ancestor, not just the parent.
+    await this.propagate(parent, status, depth + 1);
   }
 
   /** Tells Hermes about a Done or Needs input task. Best effort: a failed notice is logged, never fails the task. */

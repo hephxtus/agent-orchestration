@@ -167,6 +167,12 @@ services:
       # task notices still go to the main Hermes, which is the one on Discord.
       REFINER_AGENT: "Hermes Reasoning"
       NOTICE_AGENT: "Hermes"
+      # Multi-stage loop: every Done is checked against Success criteria by VERIFIER_AGENT
+      # (default REFINER_AGENT); unmet or PARTIAL results get a follow-up stage. Caps per request:
+      VERIFY_DONE: "true"
+      MAX_TREE_TASKS: "12"
+      MAX_STAGES: "5"
+      TREE_HOURS: "24"
       PI_A2A_TOKEN: ${PI_A2A_TOKEN:-}
       HERMES_A2A_TOKEN: ${HERMES_A2A_TOKEN:-}
       HERMES_REASONING_A2A_TOKEN: ${HERMES_REASONING_A2A_TOKEN:-}

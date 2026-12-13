@@ -31,11 +31,30 @@ export interface State {
   usedApprovals: Record<string, string>;
   /** taskId -> when Joe was reminded about a pending approval */
   approvalReminded: Record<string, string>;
+  /** taskId -> id of the top task of its tree (only follow-ups are recorded; a top task maps to itself) */
+  roots: Record<string, string>;
+  /** top task id -> budget and progress of its whole tree */
+  trees: Record<string, TreeState>;
+  /** taskId -> the verifier's verdict on its Done result */
+  verdicts: Record<string, { met: boolean; missing: string; progress: boolean; at: string; unverified?: boolean }>;
   /** notices not yet delivered to Joe (kept across restarts) */
   outbox: { message: string; since: number }[];
 }
 
-const EMPTY: State = { lastPoll: null, woken: {}, handled: {}, exclude: {}, approvalNotified: {}, refinements: {}, riskFlagged: {}, splits: {}, hints: {}, a2a: {}, flagged: {}, unhealthy: {}, usedApprovals: {}, approvalReminded: {}, outbox: [] };
+export interface TreeState {
+  /** Follow-up tasks (retries, reroutes, split sub-tasks, stages) created in the tree. */
+  tasks: number;
+  /** Continuation stages created. */
+  stages: number;
+  startedAt: string;
+  /** Rounds in a row that made no progress (same result, or the verifier says no closer). */
+  noProgress: number;
+  lastResultHash?: string;
+  /** What the verifier last said was missing. */
+  lastGap?: string;
+}
+
+const EMPTY: State = { lastPoll: null, woken: {}, handled: {}, exclude: {}, approvalNotified: {}, refinements: {}, riskFlagged: {}, splits: {}, hints: {}, a2a: {}, flagged: {}, unhealthy: {}, usedApprovals: {}, approvalReminded: {}, roots: {}, trees: {}, verdicts: {}, outbox: [] };
 
 export class StateStore {
   state: State;

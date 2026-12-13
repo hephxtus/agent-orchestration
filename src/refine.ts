@@ -46,7 +46,7 @@ export function a2aReplyText(json: any): string {
 }
 
 /** Every balanced {...} in the text, outermost first, ignoring braces inside strings. */
-function jsonCandidates(text: string): string[] {
+export function jsonCandidates(text: string): string[] {
   const out: string[] = [];
   let depth = 0, start = -1, inStr = false, esc = false;
   for (let i = 0; i < text.length; i++) {
@@ -91,50 +91,75 @@ export function parseRefinement(text: string): Refinement {
   throw new Error("Hermes' reply was not a valid refinement");
 }
 
+export interface A2AAsk {
+  /** JSON-RPC and message id, e.g. "refine-<task>-<round>". */
+  id: string;
+  contextId: string;
+  text: string;
+  purpose: string;
+  taskUrl: string;
+}
+
+/**
+ * One blocking A2A SendMessage to Hermes (or another A2A agent); polls GetTask if it hands back
+ * a task still running. Returns the reply text. Used by the refiner and the verifier.
+ */
+export async function askA2A(cfg: AgentWakeConfig, env: NodeJS.ProcessEnv, ask: A2AAsk, f: typeof fetch = fetch, pollMs = 3000, label = "Hermes"): Promise<string> {
+  if (!cfg.url) throw new Error(`${label} url missing`);
+  const token = cfg.tokenEnv ? env[cfg.tokenEnv] : undefined;
+  if (cfg.tokenEnv && !token) throw new Error(`${cfg.tokenEnv} is not set`);
+  const headers = { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+  const res = await f(cfg.url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: ask.id,
+      method: "SendMessage",
+      params: {
+        message: {
+          role: "ROLE_USER",
+          messageId: ask.id,
+          contextId: ask.contextId,
+          parts: [{ text: ask.text }],
+          metadata: { taskUrl: ask.taskUrl, purpose: ask.purpose },
+        },
+        configuration: { blocking: true },
+      },
+    }),
+    signal: AbortSignal.timeout(180_000),
+  });
+  let json = (await res.json().catch(() => null)) as any;
+  if (!res.ok || json?.error) throw new Error(`${label} ${ask.purpose} failed: ${json?.error?.message ?? `HTTP ${res.status}`}`);
+  // If the agent hands back a task still running, poll GetTask until it finishes.
+  const deadline = Date.now() + 180_000;
+  const state = (j: any) => j?.result?.task?.status?.state ?? j?.result?.status?.state;
+  const id = json?.result?.task?.id ?? json?.result?.id;
+  while (id && ["TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"].includes(state(json)) && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, pollMs));
+    const g = await f(cfg.url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", id: `get-${id}`, method: "GetTask", params: { id } }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    json = (await g.json().catch(() => null)) as any;
+    if (json?.error) throw new Error(`${label} ${ask.purpose} failed: ${json.error.message}`);
+  }
+  return a2aReplyText(json);
+}
+
 export function makeHermesRefiner(cfg: AgentWakeConfig, env: NodeJS.ProcessEnv, f: typeof fetch = fetch, pollMs = 3000): Refiner {
   return {
     async refine(task, reason, split, round) {
-      if (!cfg.url) throw new Error("Hermes url missing");
-      const token = cfg.tokenEnv ? env[cfg.tokenEnv] : undefined;
-      if (cfg.tokenEnv && !token) throw new Error(`${cfg.tokenEnv} is not set`);
-      const res = await f(cfg.url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: `refine-${task.id}-${round}`,
-          method: "SendMessage",
-          params: {
-            message: {
-              role: "ROLE_USER",
-              messageId: `refine-${task.id}-${round}`,
-              contextId: `refine-${task.id}`,
-              parts: [{ text: refinePrompt(task, reason, split, round) }],
-              metadata: { taskUrl: task.url, purpose: "refine" },
-            },
-            configuration: { blocking: true },
-          },
-        }),
-        signal: AbortSignal.timeout(180_000),
-      });
-      let json = (await res.json().catch(() => null)) as any;
-      if (!res.ok || json?.error) throw new Error(`Hermes refine failed: ${json?.error?.message ?? `HTTP ${res.status}`}`);
-      // If Hermes hands back a task still running, poll GetTask until it finishes.
-      const deadline = Date.now() + 180_000;
-      const state = (j: any) => j?.result?.task?.status?.state ?? j?.result?.status?.state;
-      const id = json?.result?.task?.id ?? json?.result?.id;
-      while (id && ["TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"].includes(state(json)) && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, pollMs));
-        const g = await f(cfg.url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-          body: JSON.stringify({ jsonrpc: "2.0", id: `get-${id}`, method: "GetTask", params: { id } }),
-          signal: AbortSignal.timeout(15_000),
-        });
-        json = (await g.json().catch(() => null)) as any;
-        if (json?.error) throw new Error(`Hermes refine failed: ${json.error.message}`);
-      }
-      return parseRefinement(a2aReplyText(json));
+      const text = await askA2A(
+        cfg,
+        env,
+        { id: `refine-${task.id}-${round}`, contextId: `refine-${task.id}`, text: refinePrompt(task, reason, split, round), purpose: "refine", taskUrl: task.url },
+        f,
+        pollMs,
+      );
+      return parseRefinement(text);
     },
   };
 }

@@ -196,5 +196,9 @@ itself (through your notify route), so:
 
 ## Feedback loop
 
-When an agent writes `Outcome`: Done and meets `Success criteria` → Status Done, tell Joe the
-result. Needs input → ask Joe. Blocked/Failed → retry once (Attempts) or reroute (Hop count).
+When an agent writes `Outcome`: Done → the orchestrator has Hermes Reasoning check it against
+`Success criteria`; met → Status Done, tell Joe the result. Not met, or a Result starting
+`PARTIAL:` → a follow-up "(stage N)" task for what is left. Needs input → ask Joe.
+Blocked/Failed → retry once (Attempts) or reroute (Hop count). Each request is capped at 12
+follow-up tasks, 5 stages and 24 hours, and stops after 2 rounds in a row with no progress;
+then it comes to Joe with what is done and what is left.

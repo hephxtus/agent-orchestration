@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { decide, type LoopContext } from "../src/loop.ts";
+import { decide, nextStep, type LoopContext, type TreeBudget } from "../src/loop.ts";
 import { task } from "./fixtures.ts";
 
 const ctx = (over: Partial<LoopContext> = {}): LoopContext => ({
@@ -68,5 +68,37 @@ describe("a later Done supersedes Needs input / Failed", () => {
   });
   it("doesn't change an escalated task whose Outcome is still not Done", () => {
     expect(decide(task({ status: "Needs input", outcome: "Blocked" }), ctx({ handled: true })).kind).toBe("none");
+  });
+});
+
+describe("multi-stage loop", () => {
+  const tree = (over: Partial<TreeBudget> = {}): TreeBudget => ({ tasks: 0, stages: 0, maxTasks: 12, maxStages: 5, expired: false, ...over });
+  const done = (result: string) => task({ agentIds: ["a"], outcome: "Done", status: "Claimed", result });
+
+  it("continues a PARTIAL result with its NEXT line", () => {
+    const a = decide(done("PARTIAL: wrote the parser\nNEXT: add tests for it"), ctx({ woken: true, tree: tree() }));
+    expect(a).toEqual({ kind: "continue", why: "agent finished part of the task", next: "add tests for it" });
+    expect(nextStep("PARTIAL: only did half")).toBe("only did half");
+  });
+  it("asks the verifier before closing a Done", () => {
+    expect(decide(done("all done"), ctx({ canVerify: true })).kind).toBe("verify");
+    expect(decide(done("all done"), ctx({ canVerify: true, verdict: { met: true, missing: "" } }))).toMatchObject({ kind: "set-status", status: "Done" });
+  });
+  it("continues when the verifier says the criteria aren't met", () => {
+    const a = decide(done("half"), ctx({ canVerify: true, verdict: { met: false, missing: "add prices" }, tree: tree() }));
+    expect(a).toMatchObject({ kind: "continue", next: "add prices" });
+  });
+  it("stops at the stage limit and says what is left", () => {
+    const a = decide(done("PARTIAL: x\nNEXT: y"), ctx({ tree: tree({ stages: 5 }) }));
+    expect(a.kind).toBe("escalate");
+    expect((a as any).why).toContain("Still to do: y");
+  });
+  it("tree-wide caps also stop retries and reroutes", () => {
+    expect(decide(task({ outcome: "Failed" }), ctx({ tree: tree({ tasks: 12 }) })).kind).toBe("escalate");
+    expect(decide(task({ outcome: "Blocked" }), ctx({ tree: tree({ expired: true }) })).kind).toBe("escalate");
+    expect(decide(task({ outcome: "Failed" }), ctx({ tree: tree({ tasks: 11 }) })).kind).toBe("retry");
+  });
+  it("a Needs input with PARTIAL still goes to Joe", () => {
+    expect(decide(task({ outcome: "Needs input", result: "PARTIAL: x" }), ctx({ tree: tree() }))).toMatchObject({ kind: "set-status", status: "Needs input" });
   });
 });

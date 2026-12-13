@@ -17,7 +17,33 @@ export type Action =
   | { kind: "set-status"; status: TaskStatus; notify: boolean; why: string }
   | { kind: "retry"; why: string } // same agent, new child, attempts+1
   | { kind: "reroute"; why: string } // different agent, new child, hop+1
+  | { kind: "verify" } // agent said Done: check the result against Success criteria first
+  | { kind: "continue"; why: string; next: string } // partly done: new child for the next stage
   | { kind: "escalate"; why: string }; // stop and ask Joe
+
+/** Budget shared by a whole task tree (the original task plus every retry, reroute, split and stage). */
+export interface TreeBudget {
+  /** Child tasks created anywhere in the tree so far. */
+  tasks: number;
+  /** Continuation stages created so far. */
+  stages: number;
+  maxTasks: number;
+  maxStages: number;
+  /** The tree has run longer than its time limit. */
+  expired: boolean;
+}
+
+/** Agents mark unfinished work with a Result starting "PARTIAL:" (and Outcome Done). */
+export function isPartial(result: string): boolean {
+  return /^\s*PARTIAL\b/i.test(result);
+}
+
+/** The "NEXT:" line of a partial result, or the whole result after "PARTIAL:". */
+export function nextStep(result: string): string {
+  const m = result.match(/^\s*NEXT:\s*(.+)$/im);
+  if (m) return m[1]!.trim().slice(0, 1000);
+  return result.replace(/^\s*PARTIAL:?\s*/i, "").trim().slice(0, 1000);
+}
 
 export interface LoopContext {
   now: Date;
@@ -31,6 +57,30 @@ export interface LoopContext {
   handled: boolean;
   /** Was a retry / reroute / split child created from it? Then the children carry the work. */
   spawned?: boolean;
+  /** The orchestrator stopped this task (escalated) while its Outcome was already Done, e.g. an
+   *  unmet or PARTIAL result over the limits. That Done is not a fresh one, so rule 0 skips it. */
+  stoppedOnDone?: boolean;
+  /** A verifier is configured to check Done results. */
+  canVerify?: boolean;
+  /** The verifier's answer for this task, once asked. */
+  verdict?: { met: boolean; missing: string } | null;
+  /** The whole tree's budget; absent = no tree-wide caps (old behaviour). */
+  tree?: TreeBudget;
+}
+
+/** Why the tree may not grow any more, or null. Stages are only counted for continuations. */
+export function treeLimit(tree: TreeBudget | undefined, forStage = false): string | null {
+  if (!tree) return null;
+  if (tree.expired) return "the task has run past its time limit";
+  if (tree.tasks >= tree.maxTasks) return `the task tree already has ${tree.tasks} follow-up tasks (limit ${tree.maxTasks})`;
+  if (forStage && tree.stages >= tree.maxStages) return `already ${tree.stages} continuation stages (limit ${tree.maxStages})`;
+  return null;
+}
+
+function continueOrEscalate(ctx: LoopContext, why: string, next: string): Action {
+  const limit = treeLimit(ctx.tree, true);
+  if (limit) return { kind: "escalate", why: `${why}, but ${limit}. Still to do: ${next}` };
+  return { kind: "continue", why, next };
 }
 
 const ACTIVE: readonly TaskStatus[] = ["Queued", "Claimed", "In progress"];
@@ -38,7 +88,7 @@ const ACTIVE: readonly TaskStatus[] = ["Queued", "Claimed", "In progress"];
 export function decide(task: Task, ctx: LoopContext): Action {
   // 0. A later Done supersedes an earlier Needs input / Failed: the agent (or Joe) finished it
   //    after the status was set, e.g. Joe answered and the agent completed the task.
-  if (task.outcome === "Done" && (task.status === "Needs input" || task.status === "Failed") && !ctx.spawned) {
+  if (task.outcome === "Done" && (task.status === "Needs input" || task.status === "Failed") && !ctx.spawned && !ctx.stoppedOnDone) {
     return { kind: "set-status", status: "Done", notify: true, why: `agent reported Done after ${task.status}` };
   }
   if (COMPLETE_STATUSES.includes(task.status)) return { kind: "none", why: "complete" };
@@ -49,11 +99,22 @@ export function decide(task: Task, ctx: LoopContext): Action {
     // Out of scope: never retry with the same agent; try another (within the hop limit).
     if ((task.outcome === "Blocked" || task.outcome === "Failed") && /^\s*OUT OF SCOPE\b/i.test(task.result)) {
       if (task.hopCount + 1 >= ctx.hopLimit) return { kind: "escalate", why: `out of scope for that agent and hop limit (${ctx.hopLimit}) reached` };
+      const limit = treeLimit(ctx.tree);
+      if (limit) return { kind: "escalate", why: `out of scope for that agent and ${limit}` };
       return { kind: "reroute", why: "agent says the task is out of its scope" };
+    }
+    // Retries and reroutes also spend the tree's budget.
+    if (task.outcome === "Blocked" || task.outcome === "Failed") {
+      const limit = treeLimit(ctx.tree);
+      if (limit) return { kind: "escalate", why: `agent reported ${task.outcome} and ${limit}` };
     }
     switch (task.outcome) {
       case "Done":
-        return { kind: "set-status", status: "Done", notify: true, why: "agent reported Done" };
+        // "PARTIAL:" = the agent did a stage and says what is left: hand the rest on.
+        if (isPartial(task.result)) return continueOrEscalate(ctx, "agent finished part of the task", nextStep(task.result));
+        if (ctx.verdict && !ctx.verdict.met) return continueOrEscalate(ctx, "result doesn't meet the success criteria yet", ctx.verdict.missing);
+        if (ctx.canVerify && !ctx.verdict) return { kind: "verify" };
+        return { kind: "set-status", status: "Done", notify: true, why: ctx.verdict ? "agent reported Done, verified" : "agent reported Done" };
       case "Needs input":
         return { kind: "set-status", status: "Needs input", notify: true, why: "agent needs Joe's input" };
       case "Blocked":

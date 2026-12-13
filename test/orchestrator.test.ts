@@ -5,6 +5,7 @@ import type { Config } from "../src/config.ts";
 import type { Task, Agent } from "../src/types.ts";
 import { agent, task } from "./fixtures.ts";
 import { makeHermesNoticer, noticeText, type NoticeStatus } from "../src/notice.ts";
+import type { Verdict } from "../src/verify.ts";
 
 class FakeHub implements Hub {
   tasks = new Map<string, Task>();
@@ -674,5 +675,83 @@ describe("restart health re-check", () => {
     await o.tick();
     expect(hub.tasks.get("t1")!.status).toBe("Done");
     expect(hub.tasks.get("t1")!.result).toContain("hermes: restarted, healthy");
+  });
+});
+
+describe("multi-stage tasks", () => {
+  function stages(answers: string[], opts: { verdicts?: (Verdict | Error)[]; cfg?: Partial<Config> } = {}) {
+    const claude = agent({ id: "cc", name: "Claude Code (headless)", wakeMethod: null, typicalResponse: "Minutes", dataAllowed: "Anything", goodAt: "coding, research, summaries" });
+    const hub = new FakeHub([claude]);
+    const sent: string[] = [];
+    const verdicts = opts.verdicts ? [...opts.verdicts] : null;
+    let i = 0;
+    const o = new Orchestrator({
+      hub, config: config({ agentWake: { "Claude Code (headless)": { adapter: "claude-cli" } }, ...opts.cfg }), store: new MemoryStateStore(),
+      notifier: { send: async (m) => void sent.push(m) },
+      jev: null, refiner: null,
+      verifier: verdicts ? { verify: async () => { const v = verdicts.length > 1 ? verdicts.shift()! : verdicts[0]!; if (v instanceof Error) throw v; return v; } } : null,
+      wake: { env: {}, fetch, runClaude: async () => ({ code: 0, stdout: JSON.stringify({ result: answers[Math.min(i++, answers.length - 1)] }), stderr: "" }) },
+    });
+    hub.tasks.set("t1", task({ name: "Write a summary of the coding research" }));
+    const run = async (n = 8) => { for (let k = 0; k < n; k++) await o.tick(); };
+    return { hub, o, sent, run };
+  }
+
+  it("hands a PARTIAL result on as a new stage, then settles the original request", async () => {
+    const { hub, sent, run } = stages(["PARTIAL: did the first half\nNEXT: do the second half\nOUTCOME: Done", "Second half done.\nOUTCOME: Done"]);
+    await run();
+    const t1 = hub.tasks.get("t1")!;
+    expect(t1.subTaskIds).toHaveLength(1);
+    const stage2 = hub.tasks.get(t1.subTaskIds[0]!)!;
+    expect(stage2.name).toBe("Write a summary of the coding research (stage 2)");
+    expect(stage2.hopCount).toBe(1); // fresh routing budget, routed once
+    expect(stage2.status).toBe("Done");
+    expect(t1.status).toBe("Done");
+    expect(sent.join("\n")).toContain("Second half done.");
+  });
+
+  it("keeps going while the verifier says the criteria aren't met, and closes when they are", async () => {
+    const { hub, run } = stages(["Draft.\nOUTCOME: Done", "Draft with prices.\nOUTCOME: Done"], {
+      verdicts: [{ met: false, missing: "add prices", progress: true }, { met: true, missing: "", progress: true }],
+    });
+    await run();
+    const t1 = hub.tasks.get("t1")!;
+    expect(t1.subTaskIds).toHaveLength(1);
+    expect(hub.tasks.get(t1.subTaskIds[0]!)!.status).toBe("Done");
+    expect(t1.status).toBe("Done");
+    expect(hub.logs).toContain('Verified #1 "Write a summary of the coding research": not done yet');
+  });
+
+  it("stops and asks Joe after two rounds with no progress", async () => {
+    const { hub, sent, run } = stages(["Same draft.\nOUTCOME: Done"], { verdicts: [{ met: false, missing: "add prices", progress: false }] });
+    await run(12);
+    const all = [...hub.tasks.values()];
+    expect(all.length).toBe(2); // original + one stage, then stopped
+    expect(all.some((t) => t.status === "Needs input")).toBe(true);
+    expect(sent.join("\n")).toMatch(/2 rounds in a row made no progress\. Still to do: add prices/);
+  });
+
+  it("stops at the stage limit", async () => {
+    const { hub, sent, run } = stages(["PARTIAL: more\nNEXT: keep going\nOUTCOME: Done"], { cfg: { maxStages: 2 } });
+    // Different text each time, so it isn't caught as no progress first.
+    let n = 0;
+    (hub as any).writeResult = async (id: string, _r: string, outcome: any) => { const t = hub.tasks.get(id)!; t.result = `PARTIAL: step ${n++}\nNEXT: keep going`; t.outcome = outcome; };
+    await run(16);
+    expect([...hub.tasks.values()].length).toBe(3); // original + 2 stages
+    expect(sent.join("\n")).toContain("already 2 continuation stages (limit 2)");
+  });
+
+  it("accepts Done when the verifier fails, instead of looping", async () => {
+    const { hub, run } = stages(["Done.\nOUTCOME: Done"], { verdicts: [new Error("verifier down")] });
+    await run(4);
+    expect(hub.tasks.get("t1")!.status).toBe("Done");
+    expect(hub.logs.some((l) => l.startsWith("Couldn't verify"))).toBe(true);
+  });
+
+  it("caps retries across the whole tree", async () => {
+    const { hub, sent, run } = stages(["It broke.\nOUTCOME: Failed"], { cfg: { maxAttempts: 5, hopLimit: 10, maxTreeTasks: 2 } });
+    await run(12);
+    expect([...hub.tasks.values()].length).toBe(3); // original + 2 retries
+    expect(sent.join("\n")).toContain("limit 2");
   });
 });

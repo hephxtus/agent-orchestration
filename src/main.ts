@@ -5,6 +5,7 @@ import { StateStore } from "./state.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { makeDecideClient } from "./decide.ts";
 import { makeHermesRefiner } from "./refine.ts";
+import { makeHermesVerifier } from "./verify.ts";
 import { makeHermesNoticer } from "./notice.ts";
 import { makeRouteServer } from "./server.ts";
 import { makeBrokerClient } from "./broker.ts";
@@ -41,6 +42,10 @@ const orchestrator = new Orchestrator({
     : null,
   refiner: config.agentWake[config.refinerAgent]?.adapter === "a2a"
     ? makeHermesRefiner(config.agentWake[config.refinerAgent]!, process.env)
+    : null,
+  // Checks Done results against Success criteria (multi-stage loop). Off with VERIFY_DONE=false.
+  verifier: config.verifyDone && config.agentWake[config.verifierAgent ?? config.refinerAgent]?.adapter === "a2a"
+    ? makeHermesVerifier(config.agentWake[config.verifierAgent ?? config.refinerAgent]!, process.env)
     : null,
   // Notices go to the Hermes that talks to Joe, which may differ from the refiner.
   notice: config.agentWake[config.noticeAgent]?.adapter === "a2a" && !dryRun
