@@ -1,3 +1,4 @@
+Runtime: Node 26.15.0 (LTS until 2029-04-30)
 # Current state (2026-12-12)
 
 ## In this repo
