@@ -42,7 +42,7 @@ class FakeHub implements Hub {
 const config = (over: Partial<Config> = {}): Config => ({
   notionToken: "x", tasksDataSourceId: "", agentsDataSourceId: "", logDataSourceId: "",
   pollIntervalMs: 1000, hopLimit: 4, maxAttempts: 1, stateFile: "", discordWebhookUrl: null,
-  openRouterApiKey: null, jevModel: "typesafe/jev-1.14", jevMinConfidence: 0.6, maxRefinements: 3, refinerAgent: "Hermes", dryRun: false,
+  openRouterApiKey: null, jevModel: "typesafe/jev-1.14", jevMinConfidence: 0.6, maxRefinements: 3, refinerAgent: "Hermes", noticeAgent: "Hermes", dryRun: false,
   agentWake: { "Claude Code (headless)": { adapter: "claude-cli" }, "ChatGPT Dot": { adapter: "schedule" } },
   ...over,
 });

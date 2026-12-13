@@ -42,8 +42,9 @@ const orchestrator = new Orchestrator({
   refiner: config.agentWake[config.refinerAgent]?.adapter === "a2a"
     ? makeHermesRefiner(config.agentWake[config.refinerAgent]!, process.env)
     : null,
-  notice: config.agentWake[config.refinerAgent]?.adapter === "a2a" && !dryRun
-    ? makeHermesNoticer(config.agentWake[config.refinerAgent]!, process.env)
+  // Notices go to the Hermes that talks to Joe, which may differ from the refiner.
+  notice: config.agentWake[config.noticeAgent]?.adapter === "a2a" && !dryRun
+    ? makeHermesNoticer(config.agentWake[config.noticeAgent]!, process.env)
     : null,
 });
 if (!config.openRouterApiKey) console.warn("[orchestrator] OPENROUTER_API_KEY not set: routing with the keyword scorer only");

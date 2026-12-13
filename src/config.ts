@@ -35,6 +35,8 @@ export interface Config {
   maxRefinements: number;
   /** Agents DB name of the agent that refines or splits unclear tasks. */
   refinerAgent: string;
+  /** Agents DB name of the agent that gets one-way task notices (the Discord-facing Hermes). */
+  noticeAgent: string;
   agentWake: Record<string, AgentWakeConfig>;
   dryRun: boolean;
 }
@@ -78,6 +80,7 @@ export function loadConfig(opts: { dryRun?: boolean } = {}): Config {
     jevMinConfidence: Number(process.env.JEV_MIN_CONFIDENCE ?? "0.6"),
     maxRefinements: int("MAX_REFINEMENTS", 3),
     refinerAgent: process.env.REFINER_AGENT ?? "Hermes",
+    noticeAgent: process.env.NOTICE_AGENT ?? "Hermes",
     agentWake: loadAgentWakeConfig(),
     dryRun: opts.dryRun ?? false,
   };
