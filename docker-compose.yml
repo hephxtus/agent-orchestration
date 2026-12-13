@@ -80,8 +80,9 @@ services:
       retries: 5
 
   # Reasoning route (agent "Hermes Reasoning"): a second Hermes on Kimi K3.1 Pro, with its own
-  # config and volume. Same image and read-only SOUL.md/route-mcp.mjs mounts as hermes; the
-  # main Hermes is untouched. A2A only (no Discord, no webhooks, no API server) on
+  # config, SOUL.md (hermes/reasoning/) and volume. Same image and read-only route-mcp.mjs
+  # mount as hermes; the main Hermes is untouched. It is the orchestrator's REFINER_AGENT.
+  # A2A only (no Discord, no webhooks, no API server) on
   # http://hermes-reasoning:9900, reachable from the orchestrator. No socket, no Docker CLI.
   hermes-reasoning-seed:
     image: busybox:1.37
@@ -116,7 +117,7 @@ services:
       TZ: "Pacific/Auckland"
     volumes:
       - hermes-reasoning-data:/opt/data
-      - ./hermes/SOUL.md:/opt/data/SOUL.md:ro
+      - ./hermes/reasoning/SOUL.md:/opt/data/SOUL.md:ro
       - ./hermes/route-mcp.mjs:/opt/data/route-mcp.mjs:ro
 
   # pi coding worker (pi/): A2A + webhook adapter that runs `pi`, which can delegate to
@@ -162,7 +163,10 @@ services:
       JEV_MODEL: "typesafe/jev-1.14"
       JEV_MIN_CONFIDENCE: "0.6"
       MAX_REFINEMENTS: "3"
-      REFINER_AGENT: "Hermes"
+      # Unclear or multi-part tasks are refined/split by the reasoning Hermes (stronger model);
+      # task notices still go to the main Hermes, which is the one on Discord.
+      REFINER_AGENT: "Hermes Reasoning"
+      NOTICE_AGENT: "Hermes"
       PI_A2A_TOKEN: ${PI_A2A_TOKEN:-}
       HERMES_A2A_TOKEN: ${HERMES_A2A_TOKEN:-}
       HERMES_REASONING_A2A_TOKEN: ${HERMES_REASONING_A2A_TOKEN:-}

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { wakeAgent } from "../src/wake.ts";
-import { loadAgentWakeConfig } from "../src/config.ts";
+import { loadAgentWakeConfig, loadConfig } from "../src/config.ts";
 import { agent, task } from "./fixtures.ts";
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
@@ -79,11 +79,13 @@ describe("Docker rules for the reasoning service", () => {
   });
 
   it("keeps the SOUL.md and route-mcp.mjs mounts read-only on both Hermes services", () => {
-    for (const f of ["SOUL.md", "route-mcp.mjs"]) {
-      const mount = `./hermes/${f}:/opt/data/${f}:ro`;
-      expect(compose).toContain(`- ${mount}`);
-      expect(block).toContain(`- ${mount}`);
-    }
+    const route = "./hermes/route-mcp.mjs:/opt/data/route-mcp.mjs:ro";
+    expect(compose).toContain(`- ${route}`);
+    expect(block).toContain(`- ${route}`);
+    // Each Hermes gets its own SOUL.md: the main one on Discord, the reasoning one for hard work.
+    expect(compose).toContain("- ./hermes/SOUL.md:/opt/data/SOUL.md:ro");
+    expect(block).toContain("- ./hermes/reasoning/SOUL.md:/opt/data/SOUL.md:ro");
+    expect(block).not.toContain("- ./hermes/SOUL.md:");
     expect(compose).not.toMatch(/\/opt\/data\/(SOUL\.md|route-mcp\.mjs):(?!ro)/);
   });
 
@@ -92,5 +94,55 @@ describe("Docker rules for the reasoning service", () => {
     expect(block).not.toContain(REASONING_MODEL);
     expect(compose).not.toContain(REASONING_MODEL.split("/")[1]);
     expect(read(".env.example")).toMatch(/^HERMES_REASONING_A2A_TOKEN=$/m);
+  });
+});
+
+describe("refining goes to the reasoning Hermes, notices stay with the Discord Hermes", () => {
+  const compose = read("docker-compose.yml");
+  const orch = compose.slice(compose.indexOf("  orchestrator:"));
+
+  it("the orchestrator uses Hermes Reasoning as refiner and Hermes for notices", () => {
+    expect(orch).toMatch(/REFINER_AGENT: "Hermes Reasoning"/);
+    expect(orch).toMatch(/NOTICE_AGENT: "Hermes"/);
+  });
+
+  it("both names resolve to a2a wake configs", () => {
+    const cfg = loadAgentWakeConfig("agents.config.json");
+    expect(cfg["Hermes Reasoning"]?.adapter).toBe("a2a");
+    expect(cfg["Hermes"]?.adapter).toBe("a2a");
+  });
+
+  it("the reasoning SOUL.md takes hard work and keeps the refine reply format", () => {
+    const soul = read("hermes/reasoning/SOUL.md");
+    expect(soul).toContain("Task-routing review, round N");
+    expect(soul).toContain('{"kind":"rewrite"');
+    expect(soul).toContain('{"kind":"split"');
+    expect(soul).toContain('{"kind":"ask-joe"');
+    expect(soul).toMatch(/don't reply `OUT OF SCOPE:` just\s+because a task is hard/);
+  });
+});
+
+describe("loadConfig: refiner and notice agents are separate settings", () => {
+  const withEnv = async (env: Record<string, string | undefined>, fn: () => Promise<void> | void) => {
+    const saved = { ...process.env };
+    Object.assign(process.env, { NOTION_TOKEN: "x" }, env);
+    for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k];
+    try { await fn(); } finally { process.env = saved; }
+  };
+
+  it("both default to Hermes", async () => {
+    await withEnv({ REFINER_AGENT: undefined, NOTICE_AGENT: undefined }, () => {
+      const c = loadConfig();
+      expect(c.refinerAgent).toBe("Hermes");
+      expect(c.noticeAgent).toBe("Hermes");
+    });
+  });
+
+  it("REFINER_AGENT does not move notices", async () => {
+    await withEnv({ REFINER_AGENT: "Hermes Reasoning", NOTICE_AGENT: undefined }, () => {
+      const c = loadConfig();
+      expect(c.refinerAgent).toBe("Hermes Reasoning");
+      expect(c.noticeAgent).toBe("Hermes");
+    });
   });
 });

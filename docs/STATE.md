@@ -60,8 +60,16 @@ to Agent Hub), optionally `DISCORD_WEBHOOK_URL`, and wake entries for Hermes / p
   `hermes/config.yaml` and `hermes/SOUL.md` (its orchestrator role and Joe's rules) are
   copied into the `hermes-data` volume by `hermes-seed` on every `up`; edit them in the repo.
 - Reasoning route (PR pending, not deployed): `hermes-reasoning` service, agent name `Hermes Reasoning`,
-  `moonshotai/kimi-k3.1-pro` via OpenRouter from `hermes/reasoning/config.yaml`. Needs `HERMES_REASONING_A2A_TOKEN` in .env.
-  Sending personal data to Kimi needs Joe's decision.
+  `moonshotai/kimi-k3.1-pro` via OpenRouter from `hermes/reasoning/config.yaml`, own `hermes/reasoning/SOUL.md`.
+  Needs `HERMES_REASONING_A2A_TOKEN` in .env. Sending personal data to Kimi needs Joe's decision.
+  - It is the orchestrator's `REFINER_AGENT`: every unclear or multi-part task Jev can't route is
+    rewritten/split by it. Task notices go to `NOTICE_AGENT` ("Hermes", the Discord one), a
+    separate setting since both used to follow `REFINER_AGENT`.
+  - For Jev to route hard questions to it, it needs an Agents DB row "Hermes Reasoning"
+    (Wake method A2A). Suggested Good at: "Questions that need careful reasoning, weighing
+    options and recommendations; planning and design trade-offs; reviewing or critiquing another
+    agent's result; explaining complex topics." Not for: "Quick questions, status checks, small
+    talk, coding, long multi-source research." Data allowed: per Joe's Kimi decision.
 - On the compose network: API `http://hermes:8642` (Bearer `HERMES_API_SERVER_KEY`),
   webhooks `:8644` (HMAC `HERMES_WEBHOOK_SECRET`), A2A `:9900` (peer "orchestrator",
   Bearer `HERMES_A2A_TOKEN`). Host ports bound to 127.0.0.1 only.
