@@ -4,9 +4,10 @@
 #   powershell -ExecutionPolicy Bypass -File C:\Users\Joe\code\agent-orchestration\scripts\redeploy.ps1
 #
 # It fast-forwards this checkout to origin/main (refusing if you have local changes or local
-# commits), rebuilds pi and the orchestrator, reseeds Hermes's read-only config and SOUL,
-# restarts Hermes, and asks Hermes to rebuild every session's stored system prompt.
-# Nothing is exposed outside Olympus. It never reads or prints .env.
+# commits), adds any missing generated secrets to .env (add-only, values never printed),
+# rebuilds pi and the orchestrator, reseeds both Hermes containers' read-only config and SOUL,
+# restarts them, and asks Hermes to rebuild every session's stored system prompt.
+# Nothing is exposed outside Olympus. It never prints .env values.
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -28,6 +29,11 @@ $after = (git rev-parse HEAD).Trim()
 if ($before -eq $after) { Write-Host "Already at origin/main ($($after.Substring(0,7))); redeploying anyway." }
 else { Write-Host "Updated $($before.Substring(0,7)) -> $($after.Substring(0,7)):"; git log --oneline "$before..$after" }
 
+# Add any missing generated secrets (e.g. a new agent's A2A token) before compose reads .env.
+# Add-only: existing .env lines are never changed. See new-agent-secrets.ps1.
+Write-Host "Checking generated secrets in .env..."
+& (Join-Path $PSScriptRoot 'new-agent-secrets.ps1')
+
 Write-Host "Rebuilding and restarting containers..."
 docker compose up -d --build pi
 if ($LASTEXITCODE -ne 0) { throw "docker compose up (pi) failed" }
@@ -42,6 +48,12 @@ docker compose up -d --force-recreate hermes-seed
 if ($LASTEXITCODE -ne 0) { throw "hermes-seed failed" }
 docker compose up -d hermes
 docker restart agent-hermes | Out-Null
+# Hermes Reasoning (the orchestrator's refiner): same reseed + restart as Hermes.
+docker compose up -d --force-recreate hermes-reasoning-seed
+if ($LASTEXITCODE -ne 0) { throw "hermes-reasoning-seed failed" }
+docker compose up -d hermes-reasoning
+if ($LASTEXITCODE -ne 0) { throw "docker compose up (hermes-reasoning) failed" }
+docker restart agent-hermes-reasoning | Out-Null
 
 Write-Host "Waiting for Hermes..."
 $ok = $false
@@ -50,6 +62,8 @@ for ($i = 0; $i -lt 60; $i++) {
 }
 if (-not $ok) { throw "Hermes didn't come back healthy; check 'docker logs agent-hermes'." }
 docker exec agent-hermes /opt/hermes/.venv/bin/hermes sessions refresh-prompts | Out-Null
+docker exec agent-hermes-reasoning /opt/hermes/.venv/bin/hermes sessions refresh-prompts *> $null
+if ($LASTEXITCODE -ne 0) { Write-Host "Note: couldn't refresh Hermes Reasoning's session prompts yet; it picks up SOUL.md on new sessions." }
 
 docker compose ps --format "table {{.Name}}\t{{.Status}}"
 Write-Host "Redeployed $((git rev-parse --short HEAD).Trim())."

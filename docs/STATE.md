@@ -61,7 +61,7 @@ to Agent Hub), optionally `DISCORD_WEBHOOK_URL`, and wake entries for Hermes / p
   copied into the `hermes-data` volume by `hermes-seed` on every `up`; edit them in the repo.
 - Reasoning route (PR pending, not deployed): `hermes-reasoning` service, agent name `Hermes Reasoning`,
   `moonshotai/kimi-k3.1-pro` via OpenRouter from `hermes/reasoning/config.yaml`, own `hermes/reasoning/SOUL.md`.
-  Needs `HERMES_REASONING_A2A_TOKEN` in .env. Sending personal data to Kimi needs Joe's decision.
+  Needs `HERMES_REASONING_A2A_TOKEN` in .env (redeploy.ps1 adds it). Sending personal data to Kimi needs Joe's decision.
   - It is the orchestrator's `REFINER_AGENT`: every unclear or multi-part task Jev can't route is
     rewritten/split by it. Task notices go to `NOTICE_AGENT` ("Hermes", the Discord one), a
     separate setting since both used to follow `REFINER_AGENT`.
@@ -86,7 +86,9 @@ to Agent Hub), optionally `DISCORD_WEBHOOK_URL`, and wake entries for Hermes / p
 - `pi/adapter/server.ts`: `http://pi:8650`, A2A JSON-RPC `SendMessage` at `/` and
   `POST /webhook {"task"}` (Bearer `PI_A2A_TOKEN`, or HMAC `PI_WEBHOOK_SECRET`). One run at
   a time; `NEEDS INPUT:` replies map to input-required.
-- Generate the shared secrets with `scripts/new-agent-secrets.ps1` (never prints them).
+- Generate the shared secrets with `scripts/new-agent-secrets.ps1` (never prints them). It is add-only
+  (appends missing names, never changes an existing line) and `scripts/redeploy.ps1` runs it first,
+  so a new agent token such as `HERMES_REASONING_A2A_TOKEN` is created on the next redeploy.
 - Works in Joe's repos: `C:\Users\Joe\code` is mounted at `/code`, his `.gitconfig`
   read-only. Every task gets a worktree at `/workspace/worktrees/<repo>/<topic>` on branch
   `pi/<topic>`; pi pushes that branch and opens a PR with `GH_TOKEN` (Joe adds it), never
