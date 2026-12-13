@@ -59,6 +59,9 @@ to Agent Hub), optionally `DISCORD_WEBHOOK_URL`, and wake entries for Hermes / p
 - Image `nousresearch/hermes-agent`, model `anthropic/claude-haiku-5.5` via OpenRouter.
   `hermes/config.yaml` and `hermes/SOUL.md` (its orchestrator role and Joe's rules) are
   copied into the `hermes-data` volume by `hermes-seed` on every `up`; edit them in the repo.
+- Reasoning route (PR pending, not deployed): `hermes-reasoning` service, agent name `Hermes Reasoning`,
+  `moonshotai/kimi-k3.1-pro` via OpenRouter from `hermes/reasoning/config.yaml`. Needs `HERMES_REASONING_A2A_TOKEN` in .env.
+  Sending personal data to Kimi needs Joe's decision.
 - On the compose network: API `http://hermes:8642` (Bearer `HERMES_API_SERVER_KEY`),
   webhooks `:8644` (HMAC `HERMES_WEBHOOK_SECRET`), A2A `:9900` (peer "orchestrator",
   Bearer `HERMES_A2A_TOKEN`). Host ports bound to 127.0.0.1 only.

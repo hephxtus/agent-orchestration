@@ -1,0 +1,62 @@
+# Hermes config for the reasoning agent ("Hermes Reasoning"). Same as hermes/config.yaml except
+# the model. Copied into its own hermes-reasoning-data volume by the hermes-reasoning-seed service,
+# so only wakes for that agent name run on Kimi; the main Hermes keeps hermes/config.yaml.
+# test/hermes-reasoning.test.ts checks the two files differ only in the model lines.
+# Secrets never go here: they come from the repo .env via compose `environment:`.
+
+model:
+  provider: "openrouter"
+  default: "moonshotai/kimi-k3.1-pro"   # reasoning route: Kimi K3.1 Pro via OpenRouter, reasoning agent only
+  base_url: "https://openrouter.ai/api/v1"
+
+terminal:
+  backend: "local"
+  cwd: "/opt/data/workspace"
+
+# No outbound A2A peers: Hermes never calls other agents directly (Joe's rule). The
+# orchestrator service routes and wakes agents; Hermes only creates Agent Hub tasks.
+a2a_agents: {}
+
+# Notion Agent Hub access. NOTION_TOKEN comes from the repo .env (an internal integration
+# token with the Agent Hub page shared to it).
+mcp_servers:
+  notion:
+    command: npx
+    args: ["-y", "@notionhq/notion-mcp-server@2.6.2"]
+    env:
+      NOTION_TOKEN: "${NOTION_TOKEN}"
+  # route_task: ask the orchestrator to route a new task now (POST /route), see route-mcp.mjs.
+  orchestrator:
+    command: node
+    args: ["/opt/data/route-mcp.mjs"]
+    env:
+      ORCHESTRATOR_ROUTE_TOKEN: "${ORCHESTRATOR_ROUTE_TOKEN}"
+      ORCHESTRATOR_ROUTE_URL: "http://orchestrator:8660/route"
+
+# Tools per surface. The `a2a` client toolset (a2a_call etc.) is left out on purpose.
+# On Discord and the API, Hermes is a receptionist: no web, terminal, files, code or
+# delegation, so it can't do task work itself. cronjob lets it schedule recurring jobs. MCP tools (Notion, route_task) stay on.
+# The `a2a` surface is how the orchestrator wakes Hermes as a worker, so it keeps full tools.
+platform_toolsets:
+  api_server: [clarify, cronjob, memory, session_search, todo, vision]
+  discord: [clarify, cronjob, memory, session_search, todo, vision]
+  a2a: [hermes-a2a, clarify, code_execution, connections, cronjob, delegation, file, memory, session_search, skills, terminal, todo, web]
+  webhook: [clarify, vision, web]
+  # Scheduled job runs: route work as tasks (Notion + route_task MCP); quick Hermes-scope jobs
+  # (status summaries, short lookups) can use web.
+  cron: [memory, todo, web]
+
+# Webhook routes (port 8644, HMAC generic V2 with WEBHOOK_SECRET).
+# notify: the orchestrator posts {"message": "..."} and Hermes delivers that text verbatim to
+# the Discord home channel (#hermes): no model call. mirror_to_session writes it into that
+# chat's transcript, so when Joe replies "approve #N" Hermes has the request in context.
+platforms:
+  webhook:
+    extra:
+      routes:
+        notify:
+          secret: "${WEBHOOK_SECRET}"
+          prompt: "{message}"
+          deliver: discord
+          deliver_only: true
+          mirror_to_session: true

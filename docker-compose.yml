@@ -79,6 +79,46 @@ services:
       start_period: 60s
       retries: 5
 
+  # Reasoning route (agent "Hermes Reasoning"): a second Hermes on Kimi K3.1 Pro, with its own
+  # config and volume. Same image and read-only SOUL.md/route-mcp.mjs mounts as hermes; the
+  # main Hermes is untouched. A2A only (no Discord, no webhooks, no API server) on
+  # http://hermes-reasoning:9900, reachable from the orchestrator. No socket, no Docker CLI.
+  hermes-reasoning-seed:
+    image: busybox:1.37
+    volumes:
+      - ./hermes/reasoning/config.yaml:/seed/config.yaml:ro
+      - hermes-reasoning-data:/opt/data
+    command: ["sh", "-c", "touch /opt/data/SOUL.md /opt/data/route-mcp.mjs; cp /seed/config.yaml /opt/data/config.yaml && chown 10000:10000 /opt/data/config.yaml && chmod 640 /opt/data/config.yaml"]
+    restart: "no"
+
+  hermes-reasoning:
+    image: nousresearch/hermes-agent:latest
+    container_name: agent-hermes-reasoning
+    restart: unless-stopped
+    command: ["gateway", "run"]
+    depends_on:
+      hermes-reasoning-seed:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:9901:9900"
+    environment:
+      # Model provider: the key comes from the environment only; the model name is in reasoning/config.yaml.
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?set OPENROUTER_API_KEY in .env}
+      A2A_PORT: "9900"
+      A2A_HOST: "0.0.0.0"
+      # Only the orchestrator may call this Hermes (same peer rule as hermes).
+      A2A_PEER_TOKENS: orchestrator:${HERMES_REASONING_A2A_TOKEN:?set HERMES_REASONING_A2A_TOKEN in .env}
+      A2A_TRUSTED_PEERS: "orchestrator"
+      A2A_AGENT_NAME: "hermes-reasoning"
+      A2A_PUBLIC_URL: "http://hermes-reasoning:9900"
+      NOTION_TOKEN: ${NOTION_TOKEN:-}
+      ORCHESTRATOR_ROUTE_TOKEN: ${ORCHESTRATOR_ROUTE_TOKEN:-}
+      TZ: "Pacific/Auckland"
+    volumes:
+      - hermes-reasoning-data:/opt/data
+      - ./hermes/SOUL.md:/opt/data/SOUL.md:ro
+      - ./hermes/route-mcp.mjs:/opt/data/route-mcp.mjs:ro
+
   # pi coding worker (pi/): A2A + webhook adapter that runs `pi`, which can delegate to
   # headless Claude Code on Joe's plan. On the compose network: http://pi:8650
   #   POST /         A2A JSON-RPC (SendMessage), Bearer PI_A2A_TOKEN
@@ -125,6 +165,7 @@ services:
       REFINER_AGENT: "Hermes"
       PI_A2A_TOKEN: ${PI_A2A_TOKEN:-}
       HERMES_A2A_TOKEN: ${HERMES_A2A_TOKEN:-}
+      HERMES_REASONING_A2A_TOKEN: ${HERMES_REASONING_A2A_TOKEN:-}
       # POST http://orchestrator:8660/route {"taskId"} routes a task now (compose network only)
       ORCHESTRATOR_ROUTE_TOKEN: ${ORCHESTRATOR_ROUTE_TOKEN:-}
       ROUTE_PORT: "8660"
@@ -147,5 +188,6 @@ services:
 
 volumes:
   hermes-data:
+  hermes-reasoning-data:
   orchestrator-data:
   pi-workspace:
