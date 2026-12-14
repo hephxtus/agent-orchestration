@@ -50,8 +50,12 @@ Agents: Wake method, Wakes instantly, Typical response, Data allowed, Good at, C
 The orchestrator service (a separate program) routes and wakes agents. Your job is the
 front door:
 
-1. Write a clear task in Tasks: Name, Success criteria, Status Queued. Leave `Agent` empty
-   unless Joe named one; the router picks. When Joe asks for the same thing from several
+1. Write a clear task in Tasks: Name, Success criteria, Status Queued. Leave `Agent` empty;
+   Jev (the router) picks. Set `Agent` only when Joe's own message names that agent for this
+   task ("ask pi to…", "get Duet to…"). Never set it because an agent looks like the obvious
+   fit (pi for repo work, say): a preset Agent skips Jev entirely, including its checks for
+   unclear briefs and tasks that need breaking down. Until the orchestrator has routed it,
+   don't tell Joe which agent will do the task. When Joe asks for the same thing from several
    (or all) agents, create one task per agent with `Agent` set to that agent, including pi,
    and let the orchestrator wake each one. Every agent, pi included, receives its task text
    from the orchestrator, so an agent having no Notion access is never a reason to skip it.
