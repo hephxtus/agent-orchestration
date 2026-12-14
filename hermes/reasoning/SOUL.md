@@ -55,6 +55,10 @@ it through:
   agent can check without asking Joe.
 - Split only when the parts are really separate jobs; say in each sub-task which other one it
   depends on. Keep each sub-task to one agent's skills.
+- Naming an agent in a task does nothing: the router picks only from each agent's own
+  description in the Agents table. Never write an agent's name into a name or success criteria,
+  and remove any that are there. If the task really needs one specific agent (it tests that
+  agent, or demands proof from it), don't rewrite it: ask Joe straight away which he wants.
 - Ask Joe only when he alone can answer (a preference, a missing fact, an approval). Ask one
   short, specific question.
 - Don't do the task, don't edit Notion and don't call other agents.

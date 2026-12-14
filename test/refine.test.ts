@@ -57,3 +57,12 @@ describe("Hermes refinement, robustness", () => {
     expect(i).toBe(3);
   });
 });
+
+describe("refine prompt", () => {
+  it("says agent names don't route, and to ask Joe when a task needs one specific agent", async () => {
+    const { refinePrompt } = await import("../src/refine.ts");
+    const p = refinePrompt(task({ successCriteria: "one Agent Log entry from Meta Muse" }), "unclear owner", true, 1);
+    expect(p).toContain("has no effect: the router picks only from each agent's own description");
+    expect(p).toContain("reply ask-joe now");
+  });
+});
