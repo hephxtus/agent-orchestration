@@ -38,6 +38,8 @@ export interface State {
   trees: Record<string, TreeState>;
   /** taskId -> Jev's assessment of the agent's report (failed = Jev errored, agent's Outcome used) */
   assessments: Record<string, Assessment & { at: string; failed?: boolean }>;
+  /** agent id pair "a|b" -> times Jev couldn't choose between them (Joe told on the first) */
+  overlaps?: Record<string, { count: number; lastTask: string; at: string }>;
   /** notices not yet delivered to Joe (kept across restarts) */
   outbox: { message: string; since: number }[];
 }

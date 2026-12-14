@@ -32,6 +32,10 @@ export interface Config {
   brokerApprovalSecret?: string | null;
   jevModel: string;
   jevMinConfidence: number;
+  /** Jev's pick must lead the runner-up agent by this much (default 0.25). */
+  jevMinMargin?: number;
+  /** Confidence needed for Jev's status pick on an agent report (default 0.6). */
+  jevAssessMinConfidence?: number;
   maxRefinements: number;
   /** Agents DB name of the agent that refines or splits unclear tasks. */
   refinerAgent: string;
@@ -85,7 +89,9 @@ export function loadConfig(opts: { dryRun?: boolean } = {}): Config {
     openRouterApiKey: process.env.OPENROUTER_API_KEY || null,
     brokerApprovalSecret: process.env.BROKER_APPROVAL_SECRET || null,
     jevModel: process.env.JEV_MODEL ?? "typesafe/jev-1.14",
-    jevMinConfidence: Number(process.env.JEV_MIN_CONFIDENCE ?? "0.6"),
+    jevMinConfidence: Number(process.env.JEV_MIN_CONFIDENCE ?? "0.75"),
+    jevMinMargin: Number(process.env.JEV_MIN_MARGIN ?? "0.25"),
+    jevAssessMinConfidence: Number(process.env.JEV_ASSESS_MIN_CONFIDENCE ?? "0.6"),
     maxRefinements: int("MAX_REFINEMENTS", 3),
     refinerAgent: process.env.REFINER_AGENT ?? "Hermes",
     noticeAgent: process.env.NOTICE_AGENT ?? "Hermes",

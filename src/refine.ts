@@ -19,7 +19,9 @@ export interface Refiner {
 export function refinePrompt(task: Task, reason: string, split: boolean, round: number): string {
   return [
     `Task-routing review, round ${round}. The router could not route this Agent Hub task: ${reason}`,
-    split ? "It looks like several tasks in one: split it if so." : "Make the brief clear enough for one agent to finish without asking Joe.",
+    split
+      ? "It may need breaking down: if so, split it into parts that each clearly belong to one agent. If it is really one job, rewrite it so it's clear which agent owns it."
+      : "Make the brief clear enough for one agent to own and finish without asking Joe.",
     "",
     `Task: ${task.name}`,
     `Success criteria: ${task.successCriteria || "(none)"}`,

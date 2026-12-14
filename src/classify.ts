@@ -35,23 +35,27 @@ export interface RouteMeta {
 export type Classification =
   | { kind: "assign"; agent: Agent; meta: RouteMeta; explanation: string }
   | { kind: "needs-approval"; meta: RouteMeta; explanation: string }
-  | { kind: "refine"; split: boolean; meta: RouteMeta; explanation: string }
+  /** overlap: the two agents Jev couldn't choose between on a clear, single-job task. Their
+   *  Agents DB rows (Good at / Not for) need sharpening, which no rewrite of the task fixes. */
+  | { kind: "refine"; split: boolean; meta: RouteMeta; explanation: string; overlap?: [Agent, Agent] }
   | { kind: "no-agent"; explanation: string };
 
 export interface ClassifyOptions extends RouteOptions {
   jev: DecideClient | null;
+  /** Jev's probability on its pick must reach this (JEV_MIN_CONFIDENCE). */
   minConfidence: number;
+  /** ...and lead the runner-up by this much (JEV_MIN_MARGIN). Default 0.25. */
+  minMargin?: number;
   /** Joe already approved this task once (unticked "Needs my approval"): don't re-flag risk. */
   riskApproved?: boolean;
   /** Result of the parent task, when this is a retry/reroute/sub-task. */
   parentResult?: string;
   /**
    * The task already has a parent (split piece, retry or reroute). Only top-level tasks are
-   * split: on a child, Jev's "split" answer is advisory, and a low-confidence pick at or above
-   * subtaskMinConfidence is taken as the best fit instead of going round the refine loop again.
+   * split: on a child, Jev's "split" answer is advisory and an unclear owner sends it back to
+   * be rewritten (not split again). Sub-tasks meet the same confidence bar as top-level tasks.
    */
   isSubtask?: boolean;
-  subtaskMinConfidence?: number;
 }
 
 /** Question keys must be [A-Za-z0-9_-]{1,64}; agent names aren't, so map them. */
@@ -89,7 +93,10 @@ export function buildQuestions(candidates: Agent[]): Record<string, Question> {
   if (candidates.length > 1) {
     q.agent = {
       type: "choice",
-      instructions: "Which agent is best placed to do this task well? Never pick an agent whose 'Not for' covers this task.",
+      instructions:
+        "Which ONE agent should own this whole task, start to finish? Pick it only if its 'Good at' clearly covers all of the task. " +
+        "If two agents fit about equally well, or the task needs skills from more than one agent, split your weight between them instead of guessing: an unclear owner sends the task back to be broken down. " +
+        "Never pick an agent whose 'Not for' covers this task.",
       criteria: Object.fromEntries(
         candidates.map((a, i) => [
           agentKey(i),
@@ -148,6 +155,7 @@ export async function classify(task: Task, agents: Agent[], opts: ClassifyOption
 
   // Agent pick. One candidate means nothing to choose; otherwise it must be one we offered.
   let agent: Agent | null = null;
+  let runnerUp: { agent: Agent; p: number } | null = null;
   if (candidates.length === 1) {
     agent = candidates[0]!;
   } else {
@@ -155,12 +163,21 @@ export async function classify(task: Task, agents: Agent[], opts: ClassifyOption
     const idx = pick ? candidates.findIndex((_, i) => agentKey(i) === pick.choice) : -1;
     agent = idx >= 0 ? candidates[idx]! : null;
     meta.confidence = idx >= 0 ? pick!.confidence : 0;
+    const probs = a.agent?.type === "choice" ? (a.agent.probabilities ?? {}) : {};
+    candidates.forEach((c, i) => {
+      const p = probs[agentKey(i)] ?? 0;
+      if (i !== idx && (!runnerUp || p > runnerUp.p)) runnerUp = { agent: c, p };
+    });
   }
+  const second = (runnerUp as { agent: Agent; p: number } | null);
+  const margin = meta.confidence - (second?.p ?? 0);
+  const minMargin = opts.minMargin ?? 0.25;
 
   const risky = noulOf(a.risky);
   const briefOk = noulOf(a.brief_ok);
   const decompose = noulOf(a.decompose);
-  const signals = `work ${meta.workKind ?? "?"}, difficulty ${meta.difficulty ?? "?"}, brief_ok ${fmt(briefOk)}, split ${fmt(decompose)}, risky ${fmt(risky)}`;
+  const runner = second ? `, runner-up ${second.agent.name} ${second.p.toFixed(2)}` : "";
+  const signals = `work ${meta.workKind ?? "?"}, difficulty ${meta.difficulty ?? "?"}, brief_ok ${fmt(briefOk)}, split ${fmt(decompose)}, risky ${fmt(risky)}${runner}`;
 
   // Fail closed on the approval gate: an unanswered risk question counts as risky.
   if (!opts.riskApproved && (risky === null || risky > 0.5)) {
@@ -172,21 +189,21 @@ export async function classify(task: Task, agents: Agent[], opts: ClassifyOption
   if (briefOk === null || briefOk < 0.3) {
     return { kind: "refine", split: false, meta, explanation: `Jev thinks the brief is unclear (${signals}).` };
   }
-  const floor = opts.subtaskMinConfidence ?? 0.3;
-  if (opts.isSubtask && agent && meta.confidence < opts.minConfidence && meta.confidence >= floor) {
-    return {
-      kind: "assign",
-      agent,
-      meta,
-      explanation: `Jev's best fit for this sub-task is ${agent.name} (confidence ${meta.confidence.toFixed(2)}, below ${opts.minConfidence} but sub-tasks take the best fit; ${signals}).`,
-    };
-  }
-  if (!agent || meta.confidence < opts.minConfidence) {
+  if (!agent || meta.confidence < opts.minConfidence || margin < minMargin) {
+    const why =
+      !agent || meta.confidence < opts.minConfidence
+        ? `confidence ${meta.confidence.toFixed(2)} < ${opts.minConfidence}`
+        : `${agent.name} leads ${second!.agent.name} by only ${margin.toFixed(2)} < ${minMargin}`;
+    // Two agents close at the top of a clear, single-job task: their capabilities overlap.
+    const overlap: [Agent, Agent] | undefined =
+      agent && second && second.p >= 0.25 && margin < minMargin && (briefOk ?? 0) >= 0.7 && (decompose ?? 1) < 0.5 ? [agent, second.agent] : undefined;
     return {
       kind: "refine",
-      split: false,
+      // Top-level: ask for a breakdown into parts that each clearly belong to one agent.
+      split: !opts.isSubtask,
       meta,
-      explanation: `Jev isn't confident which agent fits (confidence ${meta.confidence.toFixed(2)} < ${opts.minConfidence}; ${signals}).`,
+      overlap,
+      explanation: `Jev can't name one clear owner (${why}; ${signals}).`,
     };
   }
   return {

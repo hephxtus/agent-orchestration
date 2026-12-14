@@ -161,7 +161,10 @@ services:
       NOTION_TOKEN: ${NOTION_TOKEN:?set NOTION_TOKEN in .env}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}     # Jev routing via the Decisions API
       JEV_MODEL: "typesafe/jev-1.14"
-      JEV_MIN_CONFIDENCE: "0.6"
+      # Routing: Jev's pick needs this probability AND this lead over the runner-up; otherwise the
+      # task goes back to Hermes to break down or rewrite (MAX_REFINEMENTS rounds, then Joe).
+      JEV_MIN_CONFIDENCE: "0.75"
+      JEV_MIN_MARGIN: "0.25"
       MAX_REFINEMENTS: "3"
       # Unclear or multi-part tasks are refined/split by the reasoning Hermes (stronger model);
       # task notices still go to the main Hermes, which is the one on Discord.
