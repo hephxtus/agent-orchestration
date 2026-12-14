@@ -4,7 +4,7 @@ import type { Config } from "./config.ts";
 import type { Notifier } from "./notify.ts";
 import type { StateStore } from "./state.ts";
 import { decide, type Action } from "./loop.ts";
-import { classify } from "./classify.ts";
+import { classify, routingSignals } from "./classify.ts";
 import type { DecideClient } from "./decide.ts";
 import type { Refiner } from "./refine.ts";
 import type { Assessor } from "./assess.ts";
@@ -42,6 +42,8 @@ export interface Deps {
 }
 
 const MAX_NO_PROGRESS = 2;
+/** A top-level task may be split, and each piece split once more; deeper pieces are rewritten. */
+const MAX_SPLIT_DEPTH = 2;
 const hashResult = (r: string) => createHash("sha256").update(r.replace(/\s+/g, " ").trim().toLowerCase()).digest("hex").slice(0, 16);
 
 const label = (t: Task) => (t.taskId ? `#${t.taskId} "${t.name}"` : `"${t.name}"`);
@@ -175,9 +177,16 @@ export class Orchestrator {
     };
   }
 
+  /** 0 for a top-level task, 1 for a split piece, 2 for a piece of a piece. Unknown children count as 1. */
+  private splitDepthOf(task: Task): number {
+    return this.d.store.state.splitDepth?.[task.id] ?? (task.parentIds.length ? 1 : 0);
+  }
+
   /** Every follow-up task joins its parent's tree and spends the tree's budget. */
-  private joinTree(parent: Task, childId: string, stage = false): void {
+  private joinTree(parent: Task, childId: string, stage = false, split = false): void {
     const s = this.d.store.state;
+    // Retries, reroutes and stages stay at their parent's split depth; split pieces go one deeper.
+    (s.splitDepth ??= {})[childId] = this.splitDepthOf(parent) + (split ? 1 : 0);
     const tree = this.treeOf(parent);
     s.roots[childId] = this.rootOf(parent);
     tree.tasks++;
@@ -314,7 +323,10 @@ export class Orchestrator {
     const at = this.now().toISOString();
     const restartOf = restartTargets(task.name);
     if (restartOf.length) return this.handleRestart(task, restartOf);
-    const parentResult = task.parentIds[0] ? await hub.getTask(task.parentIds[0]).then((p) => p.result).catch(() => "") : "";
+    const parent = task.parentIds[0] ? await hub.getTask(task.parentIds[0]).catch(() => null) : null;
+    const parentResult = parent?.result ?? "";
+    // A split parent waits for all its sub-tasks, so each piece blocks another task.
+    const blocksOthers = Boolean(parent && (s.splits[parent.id]?.includes(task.id) || parent.subTaskIds.length > 1));
     const c = await classify(task, agents, {
       exclude: s.exclude[task.id],
       wake: config.agentWake,
@@ -324,6 +336,8 @@ export class Orchestrator {
       riskApproved: Boolean(s.riskFlagged[task.id]),
       parentResult,
       isSubtask: task.parentIds.length > 0,
+      canSplit: this.splitDepthOf(task) < MAX_SPLIT_DEPTH,
+      signals: routingSignals(task, { blocksOthers, now: this.now() }),
     });
 
     switch (c.kind) {
@@ -421,7 +435,7 @@ export class Orchestrator {
             note: `Sub-task split out by ${config.refinerAgent}.`,
           });
           s.refinements[child.id] = round; // the 3-round limit counts across the whole chain
-          this.joinTree(task, child.id);
+          this.joinTree(task, child.id, false, true);
           if (s.exclude[task.id]) s.exclude[child.id] = [...s.exclude[task.id]!];
           ids.push(child.id);
         }

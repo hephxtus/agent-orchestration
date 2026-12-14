@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { classify, buildQuestions, type ClassifyOptions } from "../src/classify.ts";
+import { classify, buildQuestions, routingSignals, taskState, type ClassifyOptions } from "../src/classify.ts";
 import { makeDecideClient, DecisionsApiError, type Answer, type DecideClient } from "../src/decide.ts";
 import { AGENTS, agent, task } from "./fixtures.ts";
 
@@ -141,5 +141,29 @@ describe("sub-tasks", () => {
     const sub = await classify(task({ name: "Compare NZ plans" }), agents, { ...base, isSubtask: true });
     // Sub-tasks meet the same bar: no "best fit" below the threshold, and never split again.
     expect(sub).toMatchObject({ kind: "refine", split: false });
+  });
+});
+
+describe("routing signals and split depth", () => {
+  it("marks urgent tasks and gives Jev the deadline, urgency and blocking facts", () => {
+    const now = new Date("2026-12-14T00:00:00Z");
+    expect(routingSignals(task({ name: "URGENT: find a plumber" }), { blocksOthers: false, now }).urgent).toBe(true);
+    expect(routingSignals(task({ deadline: "2026-12-14T10:00:00Z" }), { blocksOthers: false, now }).urgent).toBe(true);
+    expect(routingSignals(task({ deadline: "2026-12-20" }), { blocksOthers: false, now }).urgent).toBe(false);
+    const st = taskState(task({ deadline: "2026-12-20" }), undefined, routingSignals(task({ deadline: "2026-12-20" }), { blocksOthers: true, now }));
+    expect(st).toMatchObject({ deadline: "2026-12-20", urgent: "no", blocks_other_tasks: "yes: another task is waiting for this one" });
+  });
+  it("compares the pick and the runner-up on the same probability scale", async () => {
+    // Jev's confidence field says 0.9, but its probabilities put the runner-up ahead.
+    const odd = { type: "choice" as const, choice: "agent_0", probabilities: { agent_0: 0.36, agent_1: 0.39 }, confidence: 0.9 };
+    const c = await classify(task(), AGENTS, opts(jev({ ...good, agent: odd }), { minConfidence: 0.75 }));
+    expect(c.kind).toBe("refine");
+    expect((c as any).explanation).toContain("confidence 0.36");
+  });
+  it("lets a split piece be broken down once more, then only rewritten", async () => {
+    const splitty = { ...good, decompose: { type: "noul" as const, noul: 0.82 } };
+    expect(await classify(task(), AGENTS, opts(jev(splitty), { isSubtask: true, canSplit: true }))).toMatchObject({ kind: "refine", split: true });
+    const deep = await classify(task(), AGENTS, opts(jev({ ...splitty, agent: { type: "choice", choice: "agent_1", probabilities: { agent_1: 0.3 }, confidence: 0.3 } }), { isSubtask: true, canSplit: false }));
+    expect(deep).toMatchObject({ kind: "refine", split: false });
   });
 });

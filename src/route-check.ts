@@ -1,6 +1,6 @@
 import { loadConfig } from "./config.ts";
 import { AgentHub } from "./notion.ts";
-import { classify } from "./classify.ts";
+import { classify, routingSignals } from "./classify.ts";
 import { makeDecideClient } from "./decide.ts";
 
 // Read-only routing check: what would Jev decide for these tasks now? Writes nothing to Notion.
@@ -22,6 +22,12 @@ for (const n of numbers) {
     console.log(`#${n}: not found`);
     continue;
   }
+  // Approximations of the orchestrator's state: a parent with several sub-tasks is a split.
+  const parent = task.parentIds[0] ? await hub.getTask(task.parentIds[0]).catch(() => null) : null;
+  const grandparent = parent?.parentIds[0] ? await hub.getTask(parent.parentIds[0]).catch(() => null) : null;
+  const isSplitPiece = Boolean(parent && parent.subTaskIds.length > 1);
+  const depth = (isSplitPiece ? 1 : 0) + (grandparent && grandparent.subTaskIds.length > 1 ? 1 : 0);
+  const signals = routingSignals(task, { blocksOthers: isSplitPiece });
   const c = await classify(task, agents, {
     wake: config.agentWake,
     jev,
@@ -29,8 +35,11 @@ for (const n of numbers) {
     minMargin: config.jevMinMargin,
     riskApproved: true, // only checking the agent pick here
     isSubtask: task.parentIds.length > 0,
+    canSplit: depth < 2,
+    signals,
   });
   const who = c.kind === "assign" ? ` -> ${c.agent.name}` : c.kind === "refine" ? (c.split ? " -> Hermes (break down)" : " -> Hermes (rewrite)") : "";
   const overlap = c.kind === "refine" && c.overlap ? `  OVERLAP: ${c.overlap[0].name} vs ${c.overlap[1].name}` : "";
-  console.log(`#${n} "${task.name}": ${c.kind}${who}${overlap}\n    ${c.explanation}`);
+  const facts = `urgent ${signals.urgent ? "yes" : "no"}, blocks others ${signals.blocksOthers ? "yes" : "no"}, split depth ${depth}`;
+  console.log(`#${n} "${task.name}": ${c.kind}${who}${overlap}\n    ${facts}\n    ${c.explanation}`);
 }

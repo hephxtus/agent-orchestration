@@ -786,3 +786,24 @@ describe("routing confidence", () => {
     expect(r.calls).toBe(2);
   });
 });
+
+describe("split depth", () => {
+  it("splits a piece once more, never a third time, and tells Jev the piece blocks its parent", async () => {
+    const states: any[] = [];
+    const j = jevWith((state) => (states.push(state), confident({ decompose: { type: "noul", noul: 0.9 } })));
+    let n = 0;
+    const refiner = { calls: [] as boolean[], async refine(_t: Task, _r: string, split: boolean) {
+      refiner.calls.push(split);
+      return split ? { kind: "split" as const, subtasks: [{ name: `P${n++}a`, successCriteria: "" }, { name: `P${n++}b`, successCriteria: "" }] } : { kind: "ask-joe" as const, question: "?" };
+    } };
+    const { hub, o } = jevSetup(j, refiner);
+    hub.tasks.set("t1", task({ name: "Big job" }));
+    await o.tick(); // top-level split -> 2 pieces
+    await o.tick(); // each piece split again -> 4 grandchildren
+    await o.tick(); // grandchildren can't split: Jev's split answer is advisory, a clear owner is assigned
+    expect(refiner.calls).toEqual([true, true, true]);
+    expect(hub.logs.filter((l) => l.startsWith("Routed"))).toHaveLength(4);
+    expect(states.some((st) => st.blocks_other_tasks?.startsWith("yes"))).toBe(true);
+    expect(states[0].blocks_other_tasks).toBe("no");
+  });
+});
