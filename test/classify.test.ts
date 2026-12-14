@@ -42,7 +42,18 @@ describe("Jev classification", () => {
 
   it("sends low confidence back for refinement instead of guessing", async () => {
     const c = await classify(task(), AGENTS, opts(jev({ ...good, agent: { type: "choice", choice: "agent_0", probabilities: { agent_0: 0.5 }, confidence: 0.5 } })));
-    expect(c).toMatchObject({ kind: "refine", split: false });
+    // Top-level: back to Hermes as a breakdown request.
+    expect(c).toMatchObject({ kind: "refine", split: true });
+  });
+
+  it("needs a clear lead over the runner-up, and flags overlapping agents", async () => {
+    const close = { type: "choice" as const, choice: "agent_0", probabilities: { agent_0: 0.8, agent_1: 0.6 }, confidence: 0.8 };
+    const c = await classify(task(), AGENTS, opts(jev({ ...good, agent: close }), { minConfidence: 0.75 }));
+    expect(c.kind).toBe("refine");
+    expect((c as any).explanation).toMatch(/leads .* by only 0\.20 < 0\.25/);
+    expect((c as any).overlap?.map((a: any) => a.id)).toHaveLength(2);
+    const clear = { ...close, probabilities: { agent_0: 0.8, agent_1: 0.1 } };
+    expect((await classify(task(), AGENTS, opts(jev({ ...good, agent: clear }), { minConfidence: 0.75 }))).kind).toBe("assign");
   });
 
   it("rejects a pick outside the offered set", async () => {
@@ -112,7 +123,7 @@ describe("Decisions API client", () => {
 });
 
 describe("sub-tasks", () => {
-  it("never re-splits a sub-task and takes a lower-confidence best fit", async () => {
+  it("never re-splits a sub-task, and sends an unclear owner back to be rewritten", async () => {
     const { classify } = await import("../src/classify.ts");
     const agents = [agent({ id: "a", name: "A", goodAt: "research" }), agent({ id: "b", name: "B", goodAt: "code" })];
     const jev = {
@@ -128,6 +139,7 @@ describe("sub-tasks", () => {
     const base = { wake: {}, jev, minConfidence: 0.6 };
     expect((await classify(task({ name: "Compare NZ plans" }), agents, base)).kind).toBe("refine");
     const sub = await classify(task({ name: "Compare NZ plans" }), agents, { ...base, isSubtask: true });
-    expect(sub.kind).toBe("assign");
+    // Sub-tasks meet the same bar: no "best fit" below the threshold, and never split again.
+    expect(sub).toMatchObject({ kind: "refine", split: false });
   });
 });

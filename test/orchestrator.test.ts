@@ -133,7 +133,10 @@ function jevWith(fn: (state: any) => Record<string, Answer>): DecideClient {
       const crit = questions.agent?.criteria ?? {};
       const ccKey = Object.keys(crit).find((k) => String(crit[k]).startsWith("Claude Code")) ?? "agent_0";
       const a = answers.agent;
-      if (a?.type === "choice" && a.choice === "agent_0") answers.agent = { ...a, choice: ccKey };
+      if (a?.type === "choice" && a.choice === "agent_0") {
+        const p = a.probabilities?.agent_0;
+        answers.agent = { ...a, choice: ccKey, probabilities: p === undefined ? {} : { [ccKey]: p } };
+      }
       return { answers, cost: 0, model: "jev" };
     },
   };
@@ -761,5 +764,25 @@ describe("multi-stage tasks", () => {
     await run(12);
     expect([...hub.tasks.values()].length).toBe(3); // original + 2 retries
     expect(sent.join("\n")).toContain("limit 2");
+  });
+});
+
+describe("routing confidence", () => {
+  it("tells Joe once when two agents overlap, and sends the task back to be broken down", async () => {
+    const both: DecideClient = {
+      decide: async (_s, questions: any) => {
+        const keys = Object.keys(questions.agent?.criteria ?? {});
+        const answers = confident({ agent: { type: "choice", choice: keys[0]!, probabilities: { [keys[0]!]: 0.5, [keys[1]!]: 0.45 }, confidence: 0.5 } });
+        return { answers, cost: 0, model: "jev" };
+      },
+    };
+    const r = refinerReturning({ kind: "ask-joe", question: "Which agent?" });
+    const { hub, o, sent } = jevSetup(both, r);
+    hub.tasks.set("t1", task({ name: "Compare NZ plans" }));
+    hub.tasks.set("t2", task({ id: "t2", taskId: 2, name: "Compare NZ broadband" }));
+    await o.tick();
+    expect(sent.filter((m) => m.startsWith("Routing overlap"))).toHaveLength(1);
+    expect(hub.logs.filter((l) => l.startsWith("Agent overlap"))).toHaveLength(1);
+    expect(r.calls).toBe(2);
   });
 });

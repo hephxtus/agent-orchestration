@@ -13,7 +13,14 @@
   answers agent (choice over eligible agents only), work kind, difficulty, brief clarity,
   split, risky. Personal-data tasks go to ZDR endpoints only.
   - risky (or unanswered) → `Needs my approval` + Discord ping; not re-flagged once Joe unticks.
-  - split, unclear brief, or agent confidence < `JEV_MIN_CONFIDENCE` (0.6) → back to Hermes
+  - **Clear owner required:** Jev's agent question asks for ONE agent that owns the whole task.
+    The pick must reach `JEV_MIN_CONFIDENCE` (0.75) AND lead the runner-up by `JEV_MIN_MARGIN`
+    (0.25), for sub-tasks too (no more "best fit" below the bar). Otherwise top-level tasks go
+    back to Hermes as a breakdown request (split into parts that each clearly belong to one agent,
+    or rewrite), sub-tasks as a rewrite. When two agents tie on a clear single-job task, Joe is told
+    once per pair ("Routing overlap", Agent Log "Suggested change") to sharpen their Agents rows.
+    `src/route-check.ts <numbers>` shows what Jev would decide now, read-only.
+  - split, unclear brief, or no clear owner (above) → back to Hermes
     (`refine.ts`, synchronous A2A) to rewrite, split into sub-tasks, or ask Joe a question.
     After `MAX_REFINEMENTS` (3) rounds across the chain → Joe. Split parents settle when all
     sub-tasks finish.

@@ -138,7 +138,7 @@ export class Orchestrator {
       stoppedOnDone: (s.handled[task.id]?.action ?? "").endsWith(":on-done"),
       canAssess: Boolean(this.d.assessor) && this.d.config.assessResults !== false,
       assessment: s.assessments[task.id] ?? null,
-      minConfidence: this.d.config.jevMinConfidence,
+      minConfidence: this.d.config.jevAssessMinConfidence ?? 0.6,
       tree: this.budget(task),
     });
   }
@@ -320,6 +320,7 @@ export class Orchestrator {
       wake: config.agentWake,
       jev: this.d.jev,
       minConfidence: config.jevMinConfidence,
+      minMargin: config.jevMinMargin,
       riskApproved: Boolean(s.riskFlagged[task.id]),
       parentResult,
       isSubtask: task.parentIds.length > 0,
@@ -337,6 +338,7 @@ export class Orchestrator {
         return this.tell(task, `Approval needed for ${label(task)}: ${c.explanation} ${this.howToApprove(task)} ${task.url}`);
 
       case "refine":
+        if (c.overlap) await this.flagOverlap(task, c.overlap[0], c.overlap[1], c.explanation);
         return this.refine(task, c.explanation, c.split);
 
       case "assign": {
@@ -347,6 +349,22 @@ export class Orchestrator {
         return this.wake({ ...task, agentIds: [c.agent.id], hopCount });
       }
     }
+  }
+
+  /**
+   * Jev couldn't choose between two agents on a clear, single-job task: their Agents DB rows
+   * overlap. Rewriting the task won't fix that, so tell Joe once per pair which rows to sharpen.
+   */
+  private async flagOverlap(task: Task, a: Agent, b: Agent, why: string): Promise<void> {
+    const s = this.d.store.state;
+    const key = [a.id, b.id].sort().join("|");
+    s.overlaps ??= {};
+    const seen = s.overlaps[key];
+    s.overlaps[key] = { count: (seen?.count ?? 0) + 1, lastTask: task.id, at: this.now().toISOString() };
+    if (seen) return;
+    const details = `Jev couldn't choose between ${a.name} and ${b.name} for ${label(task)}, a clear single-job task. Sharpen their Agents rows (Good at / Not for) so each kind of task has one obvious owner. ${why}`;
+    await this.d.hub.log({ title: `Agent overlap: ${a.name} vs ${b.name}`, kind: "Suggested change", details, taskId: task.id });
+    await this.d.notifier.send(`Routing overlap: Jev can't tell ${a.name} and ${b.name} apart on ${label(task)}. Their Notion "Good at" / "Not for" need sharpening. ${task.url}`);
   }
 
   /** Send an unroutable task back to Hermes to rewrite or split; after maxRefinements rounds, Joe. */
