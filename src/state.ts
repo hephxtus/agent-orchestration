@@ -17,6 +17,8 @@ export interface State {
   refinements: Record<string, number>;
   /** taskIds Jev flagged as risky (once Joe unticks approval, they are not re-flagged) */
   riskFlagged: Record<string, string>;
+  /** taskId -> how many splits it sits under (0 top-level, 1 a split piece, ...). Follow-ups inherit it. */
+  splitDepth?: Record<string, number>;
   /** split parent -> its sub-task ids */
   splits: Record<string, string[]>;
   /** taskId -> Jev routing hints, for the wake */
