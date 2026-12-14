@@ -9,7 +9,7 @@
 $ErrorActionPreference = 'Stop'
 $repoEnv = Join-Path (Split-Path $PSScriptRoot -Parent) '.env'
 $names = 'HERMES_API_SERVER_KEY', 'HERMES_WEBHOOK_SECRET', 'HERMES_A2A_TOKEN', 'PI_A2A_TOKEN', 'PI_WEBHOOK_SECRET', 'ORCHESTRATOR_ROUTE_TOKEN',
-  'HERMES_REASONING_A2A_TOKEN'
+  'KIMI_A2A_TOKEN', 'KIMI_PI_TOKEN'
 
 $lines = @()
 if (Test-Path -LiteralPath $repoEnv) { $lines = @(Get-Content -LiteralPath $repoEnv) }

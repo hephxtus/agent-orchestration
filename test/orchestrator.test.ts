@@ -43,7 +43,7 @@ class FakeHub implements Hub {
 const config = (over: Partial<Config> = {}): Config => ({
   notionToken: "x", tasksDataSourceId: "", agentsDataSourceId: "", logDataSourceId: "",
   pollIntervalMs: 1000, hopLimit: 4, maxAttempts: 1, stateFile: "", discordWebhookUrl: null,
-  openRouterApiKey: null, jevModel: "typesafe/jev-1.14", jevMinConfidence: 0.6, maxRefinements: 3, refinerAgent: "Hermes", noticeAgent: "Hermes", dryRun: false,
+  openRouterApiKey: null, jevModel: "typesafe/jev-1.14", jevMinConfidence: 0.6, maxRefinements: 3, noticeAgent: "Hermes", dryRun: false,
   agentWake: { "Claude Code (headless)": { adapter: "claude-cli" }, "ChatGPT Dot": { adapter: "schedule" } },
   ...over,
 });
@@ -123,7 +123,7 @@ describe("orchestrator end to end (fake Notion)", () => {
 
 // ---------- Jev routing with refinement ----------
 import type { DecideClient, Answer } from "../src/decide.ts";
-import type { Refiner, Refinement } from "../src/refine.ts";
+import type { Refiner, Refinement, RefineContext } from "../src/refine.ts";
 
 /** Fake Jev. "agent_0" in fn's answers is rewritten to whichever key offers Claude Code. */
 function jevWith(fn: (state: any) => Record<string, Answer>): DecideClient {
@@ -788,22 +788,39 @@ describe("routing confidence", () => {
 });
 
 describe("split depth", () => {
-  it("splits a piece once more, never a third time, and tells Jev the piece blocks its parent", async () => {
+  it("splits once only: pieces are routed, never split again, and Jev knows they block their parent", async () => {
     const states: any[] = [];
     const j = jevWith((state) => (states.push(state), confident({ decompose: { type: "noul", noul: 0.9 } })));
     let n = 0;
-    const refiner = { calls: [] as boolean[], async refine(_t: Task, _r: string, split: boolean) {
-      refiner.calls.push(split);
+    const refiner = { calls: [] as { split: boolean; canSplit?: boolean; agents: number }[], async refine(_t: Task, _r: string, split: boolean, _round: number, ctx?: RefineContext) {
+      refiner.calls.push({ split, canSplit: ctx?.canSplit, agents: ctx?.agents?.length ?? 0 });
       return split ? { kind: "split" as const, subtasks: [{ name: `P${n++}a`, successCriteria: "" }, { name: `P${n++}b`, successCriteria: "" }] } : { kind: "ask-joe" as const, question: "?" };
     } };
     const { hub, o } = jevSetup(j, refiner);
     hub.tasks.set("t1", task({ name: "Big job" }));
     await o.tick(); // top-level split -> 2 pieces
-    await o.tick(); // each piece split again -> 4 grandchildren
-    await o.tick(); // grandchildren can't split: Jev's split answer is advisory, a clear owner is assigned
-    expect(refiner.calls).toEqual([true, true, true]);
-    expect(hub.logs.filter((l) => l.startsWith("Routed"))).toHaveLength(4);
+    await o.tick(); // pieces can't split: Jev's split answer is advisory, a clear owner is assigned
+    expect(refiner.calls).toHaveLength(1);
+    expect(refiner.calls[0]).toMatchObject({ split: true, canSplit: true });
+    expect(refiner.calls[0]!.agents).toBeGreaterThan(0);
+    expect(hub.logs.filter((l) => l.startsWith("Routed"))).toHaveLength(2);
     expect(states.some((st) => st.blocks_other_tasks?.startsWith("yes"))).toBe(true);
     expect(states[0].blocks_other_tasks).toBe("no");
   });
+
+  it("refuses a split of a piece even if the refiner returns one, and asks Joe", async () => {
+    const refiner = { seen: [] as (boolean | undefined)[], async refine(_t: Task, _r: string, _s: boolean, _round: number, ctx?: RefineContext) {
+      refiner.seen.push(ctx?.canSplit);
+      return { kind: "split" as const, subtasks: [{ name: "X", successCriteria: "" }, { name: "Y", successCriteria: "" }] };
+    } };
+    const { hub, o, sent } = jevSetup(jevWith(() => unsure), refiner);
+    hub.tasks.set("p", task({ id: "p", name: "Parent", subTaskIds: ["c"] }));
+    hub.tasks.set("c", task({ id: "c", name: "Piece", parentIds: ["p"] }));
+    await o.tick();
+    expect(refiner.seen).toContain(false);
+    // The parent (top level) may split; the piece may not.
+    expect([...hub.tasks.values()].filter((t) => t.parentIds.includes("c"))).toHaveLength(0);
+    expect(sent.join("\n")).toContain("already split");
+  });
 });
+

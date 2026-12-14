@@ -5,10 +5,10 @@
     "url": "http://hermes:9900/",
     "tokenEnv": "HERMES_A2A_TOKEN"
   },
-  "Hermes Reasoning": {
+  "Kimi": {
     "adapter": "a2a",
-    "url": "http://hermes-reasoning:9900/",
-    "tokenEnv": "HERMES_REASONING_A2A_TOKEN"
+    "url": "http://reasoner:8670/",
+    "tokenEnv": "KIMI_A2A_TOKEN"
   },
   "My pi agent": {
     "adapter": "a2a",

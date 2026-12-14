@@ -5,8 +5,8 @@
 #
 # It fast-forwards this checkout to origin/main (refusing if you have local changes or local
 # commits), adds any missing generated secrets to .env (add-only, values never printed),
-# rebuilds pi and the orchestrator, reseeds both Hermes containers' read-only config and SOUL,
-# restarts them, and asks Hermes to rebuild every session's stored system prompt.
+# rebuilds pi, Kimi and the orchestrator, reseeds Hermes's read-only config and SOUL,
+# restarts it, and asks Hermes to rebuild every session's stored system prompt.
 # Nothing is exposed outside Olympus. It never prints .env values.
 
 $ErrorActionPreference = 'Stop'
@@ -48,12 +48,13 @@ docker compose up -d --force-recreate hermes-seed
 if ($LASTEXITCODE -ne 0) { throw "hermes-seed failed" }
 docker compose up -d hermes
 docker restart agent-hermes | Out-Null
-# Hermes Reasoning (the orchestrator's refiner): same reseed + restart as Hermes.
-docker compose up -d --force-recreate hermes-reasoning-seed
-if ($LASTEXITCODE -ne 0) { throw "hermes-reasoning-seed failed" }
-docker compose up -d hermes-reasoning
-if ($LASTEXITCODE -ne 0) { throw "docker compose up (hermes-reasoning) failed" }
-docker restart agent-hermes-reasoning | Out-Null
+# Kimi: the lightweight reasoning agent (replaced the second "Hermes Reasoning" container).
+docker compose up -d --build reasoner
+if ($LASTEXITCODE -ne 0) { throw "docker compose up (reasoner) failed" }
+# The old reasoning Hermes is no longer in docker-compose.yml: stop and remove its container if
+# it is still there. Its data volume (agent-orchestration_hermes-reasoning-data) is kept.
+docker container inspect agent-hermes-reasoning *> $null
+if ($LASTEXITCODE -eq 0) { docker rm -f agent-hermes-reasoning | Out-Null; Write-Host "Removed the old agent-hermes-reasoning container (volume kept)." }
 
 Write-Host "Waiting for Hermes..."
 $ok = $false
@@ -62,8 +63,6 @@ for ($i = 0; $i -lt 60; $i++) {
 }
 if (-not $ok) { throw "Hermes didn't come back healthy; check 'docker logs agent-hermes'." }
 docker exec agent-hermes /opt/hermes/.venv/bin/hermes sessions refresh-prompts | Out-Null
-docker exec agent-hermes-reasoning /opt/hermes/.venv/bin/hermes sessions refresh-prompts *> $null
-if ($LASTEXITCODE -ne 0) { Write-Host "Note: couldn't refresh Hermes Reasoning's session prompts yet; it picks up SOUL.md on new sessions." }
 
 docker compose ps --format "table {{.Name}}\t{{.Status}}"
 Write-Host "Redeployed $((git rev-parse --short HEAD).Trim())."

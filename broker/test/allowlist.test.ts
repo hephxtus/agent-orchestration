@@ -34,8 +34,8 @@ function composeContainers(text: string): Record<string, string> {
 describe("allowlist", () => {
   it("matches the long-running services and container names in docker-compose.yml", () => {
     expect(SERVICES).toEqual(composeContainers(mainCompose));
-    expect(Object.keys(SERVICES).sort()).toEqual(["hermes", "hermes-reasoning", "orchestrator", "pi"]);
-    expect(SERVICES).toEqual({ hermes: "agent-hermes", "hermes-reasoning": "agent-hermes-reasoning", pi: "agent-pi", orchestrator: "agent-orchestrator" });
+    expect(Object.keys(SERVICES).sort()).toEqual(["hermes", "orchestrator", "pi", "reasoner"]);
+    expect(SERVICES).toEqual({ hermes: "agent-hermes", reasoner: "agent-reasoner", pi: "agent-pi", orchestrator: "agent-orchestrator" });
   });
 
   it("maps a real service to its container", () => {

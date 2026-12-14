@@ -34,17 +34,19 @@ mcp_servers:
       NOTION_TOKEN: "${NOTION_TOKEN}"
 
 # Tools per surface. The `a2a` client toolset (a2a_call etc.) is left out on purpose.
-# On Discord and the API, Hermes is a receptionist: no web, terminal, files, code or
-# delegation, so it can't do task work itself. cronjob lets it schedule recurring jobs. MCP tools (Notion, route_task) stay on.
-# The `a2a` surface is how the orchestrator wakes Hermes as a worker, so it keeps full tools.
+# Hermes (Haiku) has no web access on any surface, and nothing that can fetch a web page
+# (no web, terminal, code execution or delegation): Joe's rule is that it answers questions
+# about the setup and creates tasks from Agent Hub (Notion MCP) only. Questions that need the
+# web or real reasoning become tasks for the agents that do that.
+# MCP tools (Notion, route_task) stay on everywhere.
+# The `a2a` surface is how the orchestrator wakes Hermes as a worker.
 platform_toolsets:
   api_server: [clarify, cronjob, memory, session_search, todo, vision]
   discord: [clarify, cronjob, memory, session_search, todo, vision]
-  a2a: [hermes-a2a, clarify, code_execution, connections, cronjob, delegation, file, memory, session_search, skills, terminal, todo, web]
-  webhook: [clarify, vision, web]
-  # Scheduled job runs: route work as tasks (Notion + route_task MCP); quick Hermes-scope jobs
-  # (status summaries, short lookups) can use web.
-  cron: [memory, todo, web]
+  a2a: [hermes-a2a, clarify, connections, cronjob, file, memory, session_search, skills, todo]
+  webhook: [clarify, vision]
+  # Scheduled job runs: route work as tasks (Notion + route_task MCP), no web.
+  cron: [memory, todo]
 
 # Webhook routes (port 8644, HMAC generic V2 with WEBHOOK_SECRET).
 # notify: the orchestrator posts {"message": "..."} and Hermes delivers that text verbatim to

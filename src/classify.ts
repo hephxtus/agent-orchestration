@@ -209,7 +209,8 @@ export async function classify(task: Task, agents: Agent[], opts: ClassifyOption
   const risky = noulOf(a.risky);
   const briefOk = noulOf(a.brief_ok);
   const decompose = noulOf(a.decompose);
-  const runner = second ? `, runner-up ${second.agent.name} ${second.p.toFixed(2)}` : "";
+  const top = agent && candidates.length > 1 ? `, top pick ${agent.name} ${meta.confidence.toFixed(2)}` : "";
+  const runner = top + (second ? `, runner-up ${second.agent.name} ${second.p.toFixed(2)}` : "");
   const signals = `work ${meta.workKind ?? "?"}, difficulty ${meta.difficulty ?? "?"}, brief_ok ${fmt(briefOk)}, split ${fmt(decompose)}, risky ${fmt(risky)}${runner}`;
 
   // Fail closed on the approval gate: an unanswered risk question counts as risky.

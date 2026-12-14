@@ -4,7 +4,7 @@ import { makeNotifier } from "./notify.ts";
 import { StateStore } from "./state.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { makeDecideClient } from "./decide.ts";
-import { makeHermesRefiner } from "./refine.ts";
+import { makeDirectRefiner, makeHubReader, makeKimiAsker } from "./refine.ts";
 import { makeJevAssessor } from "./assess.ts";
 import { makeHermesNoticer } from "./notice.ts";
 import { makeRouteServer } from "./server.ts";
@@ -17,9 +17,11 @@ const dryRun = process.argv.includes("--dry-run");
 
 const config = loadConfig({ dryRun });
 const store = new StateStore(config.stateFile);
+const hub = new AgentHub(config.notionToken, { tasks: config.tasksDataSourceId, agents: config.agentsDataSourceId, log: config.logDataSourceId });
+const kimiToken = process.env.KIMI_A2A_TOKEN;
 const jev = config.openRouterApiKey ? makeDecideClient({ apiKey: config.openRouterApiKey, model: config.jevModel }) : null;
 const orchestrator = new Orchestrator({
-  hub: new AgentHub(config.notionToken, { tasks: config.tasksDataSourceId, agents: config.agentsDataSourceId, log: config.logDataSourceId }),
+  hub,
   config,
   notifier: makeNotifier(dryRun ? null : {
     discordWebhookUrl: config.discordWebhookUrl,
@@ -41,8 +43,20 @@ const orchestrator = new Orchestrator({
   broker: process.env.BROKER_URL && process.env.BROKER_TOKEN
     ? makeBrokerClient({ url: process.env.BROKER_URL, token: process.env.BROKER_TOKEN })
     : null,
-  refiner: config.agentWake[config.refinerAgent]?.adapter === "a2a"
-    ? makeHermesRefiner(config.agentWake[config.refinerAgent]!, process.env)
+  // The refiner is a direct model call with read-only tools (read Agent Hub, ask Kimi), the same
+  // basic access as the main Hermes. It writes nothing: the orchestrator applies its answer.
+  refiner: config.openRouterApiKey
+    ? makeDirectRefiner({
+        apiKey: config.openRouterApiKey,
+        model: config.refinerModel!,
+        effort: config.refinerEffort,
+        splitEffort: config.refinerSplitEffort,
+        tools: {
+          readPage: makeHubReader(hub),
+          askKimi: config.kimiAskUrl && kimiToken ? makeKimiAsker(config.kimiAskUrl, kimiToken) : undefined,
+        },
+        onUsage: (u) => console.log(JSON.stringify({ msg: "refine usage", ...u })),
+      })
     : null,
   // Jev reads each agent report and picks the status (multi-stage loop). Off with ASSESS_RESULTS=false.
   assessor: config.assessResults && jev ? makeJevAssessor(jev) : null,

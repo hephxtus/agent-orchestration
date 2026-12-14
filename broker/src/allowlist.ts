@@ -4,7 +4,7 @@
 // test/allowlist.test.ts checks this list against docker-compose.yml so they cannot drift.
 export const SERVICES: Readonly<Record<string, string>> = Object.freeze({
   hermes: "agent-hermes",
-  "hermes-reasoning": "agent-hermes-reasoning",
+  reasoner: "agent-reasoner",
   pi: "agent-pi",
   orchestrator: "agent-orchestrator",
 });

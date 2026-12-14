@@ -79,46 +79,25 @@ services:
       start_period: 60s
       retries: 5
 
-  # Reasoning route (agent "Hermes Reasoning"): a second Hermes on Kimi K3.1 Pro, with its own
-  # config, SOUL.md (hermes/reasoning/) and volume. Same image and read-only route-mcp.mjs
-  # mount as hermes; the main Hermes is untouched. It is the orchestrator's REFINER_AGENT.
-  # A2A only (no Discord, no webhooks, no API server) on
-  # http://hermes-reasoning:9900, reachable from the orchestrator. No socket, no Docker CLI.
-  hermes-reasoning-seed:
-    image: busybox:1.37
-    volumes:
-      - ./hermes/reasoning/config.yaml:/seed/config.yaml:ro
-      - hermes-reasoning-data:/opt/data
-    command: ["sh", "-c", "touch /opt/data/SOUL.md /opt/data/route-mcp.mjs; cp /seed/config.yaml /opt/data/config.yaml && chown 10000:10000 /opt/data/config.yaml && chmod 640 /opt/data/config.yaml"]
-    restart: "no"
-
-  hermes-reasoning:
-    image: nousresearch/hermes-agent:latest
-    container_name: agent-hermes-reasoning
+  # Kimi (agent "Kimi", service "reasoner"): a lightweight reasoning agent between Hermes and the heavy research
+  # agents. One OpenRouter call per request, with web search and nothing else: no Notion, no
+  # files, no shell. Its SOUL.md is baked into the image. On the compose network:
+  #   http://reasoner:8670/      A2A JSON-RPC (SendMessage, GetTask), Bearer KIMI_A2A_TOKEN (orchestrator)
+  #   http://reasoner:8670/ask   {"question"} -> {"answer"}, Bearer KIMI_A2A_TOKEN or KIMI_PI_TOKEN (pi)
+  reasoner:
+    build:
+      context: ./kimi
+    image: agent-orchestration/reasoner:local
+    container_name: agent-reasoner
     restart: unless-stopped
-    command: ["gateway", "run"]
-    depends_on:
-      hermes-reasoning-seed:
-        condition: service_completed_successfully
     ports:
-      - "127.0.0.1:9901:9900"
+      - "127.0.0.1:8670:8670"
     environment:
-      # Model provider: the key comes from the environment only; the model name is in reasoning/config.yaml.
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?set OPENROUTER_API_KEY in .env}
-      A2A_PORT: "9900"
-      A2A_HOST: "0.0.0.0"
-      # Only the orchestrator may call this Hermes (same peer rule as hermes).
-      A2A_PEER_TOKENS: orchestrator:${HERMES_REASONING_A2A_TOKEN:?set HERMES_REASONING_A2A_TOKEN in .env}
-      A2A_TRUSTED_PEERS: "orchestrator"
-      A2A_AGENT_NAME: "hermes-reasoning"
-      A2A_PUBLIC_URL: "http://hermes-reasoning:9900"
-      NOTION_TOKEN: ${NOTION_TOKEN:-}
-      ORCHESTRATOR_ROUTE_TOKEN: ${ORCHESTRATOR_ROUTE_TOKEN:-}
+      KIMI_A2A_TOKEN: ${KIMI_A2A_TOKEN:?set KIMI_A2A_TOKEN in .env}
+      KIMI_PI_TOKEN: ${KIMI_PI_TOKEN:-}
+      KIMI_MODEL: "moonshotai/kimi-k3.1-pro"
       TZ: "Pacific/Auckland"
-    volumes:
-      - hermes-reasoning-data:/opt/data
-      - ./hermes/reasoning/SOUL.md:/opt/data/SOUL.md:ro
-      - ./hermes/route-mcp.mjs:/opt/data/route-mcp.mjs:ro
 
   # pi coding worker (pi/): A2A + webhook adapter that runs `pi`, which can delegate to
   # headless Claude Code on Joe's plan. On the compose network: http://pi:8650
@@ -143,6 +122,9 @@ services:
       GH_TOKEN: ${GH_TOKEN:-}
       # pi reads its Agent Hub tasks and writes Result/Outcome via the notion-task tool.
       NOTION_TOKEN: ${NOTION_TOKEN:?set NOTION_TOKEN in .env}
+      # ask-kimi: pi's quick questions and plans go to the Kimi agent.
+      KIMI_PI_TOKEN: ${KIMI_PI_TOKEN:-}
+      KIMI_ASK_URL: "http://reasoner:8670/ask"
       TZ: "Pacific/Auckland"
     volumes:
       - pi-workspace:/workspace
@@ -166,9 +148,13 @@ services:
       JEV_MIN_CONFIDENCE: "0.75"
       JEV_MIN_MARGIN: "0.25"
       MAX_REFINEMENTS: "3"
-      # Unclear or multi-part tasks are refined/split by the reasoning Hermes (stronger model);
-      # task notices still go to the main Hermes, which is the one on Discord.
-      REFINER_AGENT: "Hermes Reasoning"
+      # Unclear or multi-part tasks are rewritten or split by the refiner: a direct, tool-light
+      # model call (read Agent Hub, ask Kimi), no agent woken. One split level only.
+      REFINER_MODEL: "moonshotai/kimi-k3.1-pro"
+      REFINER_EFFORT: "low"
+      REFINER_SPLIT_EFFORT: "low"
+      KIMI_ASK_URL: "http://reasoner:8670/ask"
+      # Task notices go to the main Hermes, which is the one on Discord.
       NOTICE_AGENT: "Hermes"
       # Multi-stage loop: Jev reads every agent report and picks the status (done, partial,
       # needs input, blocked, failed); partial work gets a follow-up stage. Caps per request:
@@ -178,7 +164,7 @@ services:
       TREE_HOURS: "24"
       PI_A2A_TOKEN: ${PI_A2A_TOKEN:-}
       HERMES_A2A_TOKEN: ${HERMES_A2A_TOKEN:-}
-      HERMES_REASONING_A2A_TOKEN: ${HERMES_REASONING_A2A_TOKEN:-}
+      KIMI_A2A_TOKEN: ${KIMI_A2A_TOKEN:-}
       # POST http://orchestrator:8660/route {"taskId"} routes a task now (compose network only)
       ORCHESTRATOR_ROUTE_TOKEN: ${ORCHESTRATOR_ROUTE_TOKEN:-}
       ROUTE_PORT: "8660"
@@ -201,6 +187,5 @@ services:
 
 volumes:
   hermes-data:
-  hermes-reasoning-data:
   orchestrator-data:
   pi-workspace:

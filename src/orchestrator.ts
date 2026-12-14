@@ -26,7 +26,7 @@ export interface Deps {
   wake: WakeDeps;
   /** Jev Decisions client; null = keyword scorer only. */
   jev: DecideClient | null;
-  /** Hermes, asked to refine or split tasks Jev can't route. null = ask Joe instead. */
+  /** The refiner (a direct model call), asked to rewrite or split tasks Jev can't route. null = ask Joe instead. */
   refiner: Refiner | null;
   /** Jev, reading each agent report to pick the status. null = trust the agent's Outcome. */
   assessor?: Assessor | null;
@@ -43,7 +43,7 @@ export interface Deps {
 
 const MAX_NO_PROGRESS = 2;
 /** A top-level task may be split, and each piece split once more; deeper pieces are rewritten. */
-const MAX_SPLIT_DEPTH = 2;
+const MAX_SPLIT_DEPTH = 1;
 const hashResult = (r: string) => createHash("sha256").update(r.replace(/\s+/g, " ").trim().toLowerCase()).digest("hex").slice(0, 16);
 
 const label = (t: Task) => (t.taskId ? `#${t.taskId} "${t.name}"` : `"${t.name}"`);
@@ -316,7 +316,7 @@ export class Orchestrator {
     await hub.log({ title: `Stage ${stage} of ${label(task)}`, kind: "Finding", details: `${why}. Next: ${next}`, taskId: task.id });
   }
 
-  /** Jev classification -> assign, hold for approval, or refine/split via Hermes. */
+  /** Jev classification -> assign, hold for approval, or refine/split via the refiner. */
   private async route(task: Task, agents: Agent[]): Promise<void> {
     const { hub, store, config, notifier } = this.d;
     const s = store.state;
@@ -353,7 +353,7 @@ export class Orchestrator {
 
       case "refine":
         if (c.overlap) await this.flagOverlap(task, c.overlap[0], c.overlap[1], c.explanation);
-        return this.refine(task, c.explanation, c.split);
+        return this.refine(task, c.explanation, c.split, agents);
 
       case "assign": {
         const hopCount = task.hopCount + 1;
@@ -381,28 +381,30 @@ export class Orchestrator {
     await this.d.notifier.send(`Routing overlap: Jev can't tell ${a.name} and ${b.name} apart on ${label(task)}. Their Notion "Good at" / "Not for" need sharpening. ${task.url}`);
   }
 
-  /** Send an unroutable task back to Hermes to rewrite or split; after maxRefinements rounds, Joe. */
-  private async refine(task: Task, reason: string, split: boolean): Promise<void> {
+  /** Send an unroutable task to the refiner to rewrite or split; after maxRefinements rounds, Joe. */
+  private async refine(task: Task, reason: string, split: boolean, agents: Agent[] = []): Promise<void> {
     const { hub, store, config, notifier } = this.d;
     const s = store.state;
     const rounds = s.refinements[task.id] ?? 0;
     if (rounds >= config.maxRefinements) {
       return this.escalate(task, `still unclear after ${rounds} refinement rounds. Last check: ${reason}`);
     }
-    if (!this.d.refiner) return this.escalate(task, `${reason} (no refiner agent configured)`);
+    if (!this.d.refiner) return this.escalate(task, `${reason} (no refiner configured: needs OPENROUTER_API_KEY)`);
 
     const round = rounds + 1;
     s.refinements[task.id] = round;
+    // One split level: a split piece can be rewritten but never split again (enforced below too).
+    const canSplit = this.splitDepthOf(task) < MAX_SPLIT_DEPTH;
     let r;
     try {
-      r = await this.d.refiner.refine(task, reason, split, round);
+      r = await this.d.refiner.refine(task, reason, split, round, { canSplit, agents });
     } catch (err) {
       // A failed refinement uses up a round; the task stays Queued and the next poll tries again.
       // Only after maxRefinements rounds does it go to Joe.
       const msg = String(err instanceof Error ? err.message : err).slice(0, 300);
-      await hub.log({ title: `Refine round ${round} failed on ${label(task)}`, kind: "Error", details: `${reason} ${config.refinerAgent}: ${msg}`, taskId: task.id });
+      await hub.log({ title: `Refine round ${round} failed on ${label(task)}`, kind: "Error", details: `${reason} the refiner: ${msg}`, taskId: task.id });
       if (round >= config.maxRefinements) {
-        return this.escalate(task, `${reason} Refining via ${config.refinerAgent} failed ${round} times, last: ${msg}`);
+        return this.escalate(task, `${reason} Refining failed ${round} times, last: ${msg}`);
       }
       return;
     }
@@ -416,10 +418,13 @@ export class Orchestrator {
       case "rewrite":
         // Same task, clearer brief; the next tick re-classifies it.
         await hub.updateTask(task.id, { name: r.name, successCriteria: r.successCriteria });
-        await hub.log({ title: `Refined ${label(task)} (round ${round})`, kind: "Finding", details: `${reason} ${config.refinerAgent}: ${r.note ?? "rewrote the brief"}`, taskId: task.id });
+        await hub.log({ title: `Refined ${label(task)} (round ${round})`, kind: "Finding", details: `${reason} the refiner: ${r.note ?? "rewrote the brief"}`, taskId: task.id });
         return;
 
       case "split": {
+        if (!canSplit) {
+          return this.escalate(task, `the refiner wanted to split a piece that was already split (limit: ${MAX_SPLIT_DEPTH} level). ${reason}`);
+        }
         const b = this.budget(task);
         if (b.tasks + r.subtasks.length > b.maxTasks) {
           return this.escalate(task, `splitting into ${r.subtasks.length} sub-tasks would go past the limit of ${b.maxTasks} follow-up tasks per request`);
@@ -432,7 +437,7 @@ export class Orchestrator {
             attempts: 0,
             name: st.name,
             successCriteria: st.successCriteria,
-            note: `Sub-task split out by ${config.refinerAgent}.`,
+            note: `Sub-task split out by the refiner.`,
           });
           s.refinements[child.id] = round; // the 3-round limit counts across the whole chain
           this.joinTree(task, child.id, false, true);

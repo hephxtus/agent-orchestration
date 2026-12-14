@@ -37,8 +37,13 @@ export interface Config {
   /** Confidence needed for Jev's status pick on an agent report (default 0.6). */
   jevAssessMinConfidence?: number;
   maxRefinements: number;
-  /** Agents DB name of the agent that refines or splits unclear tasks. */
-  refinerAgent: string;
+  /** OpenRouter model for the refiner, a direct call that rewrites or splits unclear tasks. */
+  refinerModel?: string;
+  /** Refiner reasoning effort for rewrites, and for splits (default low for both). */
+  refinerEffort?: Effort;
+  refinerSplitEffort?: Effort;
+  /** Kimi agent's /ask endpoint, for the refiner's ask_kimi tool. Token in KIMI_A2A_TOKEN. Null = no tool. */
+  kimiAskUrl?: string | null;
   /** Agents DB name of the agent that gets one-way task notices (the Discord-facing Hermes). */
   noticeAgent: string;
   /** Jev reads every agent report and picks the status (default true; needs OPENROUTER_API_KEY). */
@@ -59,6 +64,15 @@ const DEFAULTS = {
   agents: "434f1b97-e24b-81f0-a705-000b5ea63fff",
   log: "434f1b97-e24b-814c-9a7e-000b3dd735dc",
 };
+
+export type Effort = "minimal" | "low" | "medium" | "high";
+
+function effort(name: string, fallback: Effort): Effort {
+  const raw = (process.env[name] ?? "").trim().toLowerCase();
+  if (!raw) return fallback;
+  if (["minimal", "low", "medium", "high"].includes(raw)) return raw as Effort;
+  throw new Error(`${name} must be minimal, low, medium or high`);
+}
 
 function int(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -93,7 +107,10 @@ export function loadConfig(opts: { dryRun?: boolean } = {}): Config {
     jevMinMargin: Number(process.env.JEV_MIN_MARGIN ?? "0.25"),
     jevAssessMinConfidence: Number(process.env.JEV_ASSESS_MIN_CONFIDENCE ?? "0.6"),
     maxRefinements: int("MAX_REFINEMENTS", 3),
-    refinerAgent: process.env.REFINER_AGENT ?? "Hermes",
+    refinerModel: process.env.REFINER_MODEL || "moonshotai/kimi-k3.1-pro",
+    refinerEffort: effort("REFINER_EFFORT", "low"),
+    refinerSplitEffort: effort("REFINER_SPLIT_EFFORT", "low"),
+    kimiAskUrl: process.env.KIMI_ASK_URL || null,
     noticeAgent: process.env.NOTICE_AGENT ?? "Hermes",
     assessResults: !["0", "false", "no"].includes((process.env.ASSESS_RESULTS ?? "").toLowerCase()),
     maxTreeTasks: int("MAX_TREE_TASKS", 12),
